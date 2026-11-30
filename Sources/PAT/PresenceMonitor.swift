@@ -1,14 +1,15 @@
 #if os(macOS)
 import AppKit
+import CoreAudio
 import CoreGraphics
+import Darwin
 import PATCore
 
-/// Polls a couple of public signals. This is a hint, not a promise:
-/// the Presenting item in the menu is the switch that always hides Pebble.
+/// Polls real share signals. An app that is merely open, including Zoom, is not one of them.
 final class PresenceMonitor: NSObject {
-    var onChange: ((Bool, Bool) -> Void)?
+    var onChange: ((ShareVerdict, Bool) -> Void)?
     private var timer: Timer?
-    private var lastSharing = false
+    private var lastVerdict = ShareVerdict(concealPebble: false, collapseCards: false, badge: false, explanation: nil)
     private var lastFullscreen = false
 
     func start() {
@@ -34,35 +35,89 @@ final class PresenceMonitor: NSObject {
     }
 
     private func poll() {
-        let sharing = ScreenShareHeuristic.isSharing(
-            displayCaptured: DisplayCaptureProbe.anyDisplayCaptured(),
-            runningBundleIDs: NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
-        )
+        let verdict = ScreenShareHeuristic.assess(snapshot())
         let fullscreen = FullscreenProbe.frontmostIsFullscreen()
-        guard sharing != lastSharing || fullscreen != lastFullscreen else { return }
-        lastSharing = sharing
+        guard verdict != lastVerdict || fullscreen != lastFullscreen else { return }
+        lastVerdict = verdict
         lastFullscreen = fullscreen
-        onChange?(sharing, fullscreen)
+        onChange?(verdict, fullscreen)
+    }
+
+    private func snapshot() -> ShareSnapshot {
+        let apps = NSWorkspace.shared.runningApplications
+        var bundles: [Int32: String] = [:]
+        for app in apps {
+            if let id = app.bundleIdentifier {
+                bundles[app.processIdentifier] = id
+            }
+        }
+        let windows = WindowList.shareWindows(bundles: bundles)
+        return ShareSnapshot(
+            windows: windows,
+            frontmostBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+            screenWatcherPresent: ScreenWatcher.present,
+            microphoneInUse: MicrophoneProbe.inUse
+        )
     }
 }
 
-enum DisplayCaptureProbe {
-    static func anyDisplayCaptured() -> Bool {
-        var count: UInt32 = 0
-        guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return false }
-        var displays = [CGDirectDisplayID](repeating: 0, count: Int(count))
-        guard CGGetActiveDisplayList(count, &displays, &count) == .success else { return false }
-        for display in displays.prefix(Int(count)) where legacyCaptured(display) {
-            return true
+enum ScreenWatcher {
+    /// `nil` when the private call is not there. A running Zoom process is never a substitute.
+    static var present: Bool? {
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGSIsScreenWatcherPresent") else {
+            return nil
         }
-        return false
+        typealias Probe = @convention(c) () -> Bool
+        return unsafeBitCast(symbol, to: Probe.self)()
+    }
+}
+
+enum WindowList {
+    static func shareWindows(bundles: [Int32: String]) -> [ShareWindow] {
+        guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return []
+        }
+        return info.compactMap { window in
+            let title = (window[kCGWindowName as String] as? String) ?? ""
+            let pid = Int32(number(window[kCGWindowOwnerPID as String]))
+            let bundle = bundles[pid]
+            if title.isEmpty && bundle == nil { return nil }
+            return ShareWindow(bundleID: bundle, title: title)
+        }
     }
 
-    /// Current macOS marks the old display-capture call unavailable.
-    /// The bundle list and the Presenting switch are the signals we can use.
-    private static func legacyCaptured(_ display: CGDirectDisplayID) -> Bool {
-        _ = display
-        return false
+    static func number(_ value: Any?) -> Double {
+        if let number = value as? NSNumber { return number.doubleValue }
+        if let double = value as? Double { return double }
+        if let int = value as? Int { return Double(int) }
+        return 0
+    }
+}
+
+enum MicrophoneProbe {
+    static var inUse: Bool {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultInputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var device = AudioObjectID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device) == noErr else {
+            return false
+        }
+        guard device != kAudioObjectUnknown else { return false }
+        var running: UInt32 = 0
+        size = UInt32(MemoryLayout<UInt32>.size)
+        var runningAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectGetPropertyData(device, &runningAddress, 0, nil, &size, &running) == noErr else {
+            return false
+        }
+        return running != 0
     }
 }
 
@@ -75,25 +130,18 @@ enum FullscreenProbe {
         }
         let pid = front.processIdentifier
         for window in windows {
-            let owner = Int32(number(window[kCGWindowOwnerPID as String]))
+            let owner = Int32(WindowList.number(window[kCGWindowOwnerPID as String]))
             guard owner == pid else { continue }
-            let layer = Int(number(window[kCGWindowLayer as String]))
+            let layer = Int(WindowList.number(window[kCGWindowLayer as String]))
             guard layer == 0 else { continue }
             guard let bounds = window[kCGWindowBounds as String] as? [String: Any] else { continue }
-            let width = number(bounds["Width"])
-            let height = number(bounds["Height"])
+            let width = WindowList.number(bounds["Width"])
+            let height = WindowList.number(bounds["Height"])
             for screen in NSScreen.screens where width >= screen.frame.width - 8 && height >= screen.frame.height - 8 {
                 return true
             }
         }
         return false
-    }
-
-    private static func number(_ value: Any?) -> Double {
-        if let number = value as? NSNumber { return number.doubleValue }
-        if let double = value as? Double { return double }
-        if let int = value as? Int { return Double(int) }
-        return 0
     }
 }
 #endif

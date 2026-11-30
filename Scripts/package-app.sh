@@ -61,6 +61,10 @@ mkdir -p "$APP/Contents/MacOS"
 cp "$BIN" "$APP/Contents/MacOS/PAT"
 chmod +x "$APP/Contents/MacOS/PAT"
 cp "$ROOT/Support/Info.plist" "$APP/Contents/Info.plist"
+if [[ -n "${SPARKLE_PUBLIC_ED_KEY:-}" ]]; then
+  /usr/libexec/PlistBuddy -c "Delete :SUPublicEDKey" "$APP/Contents/Info.plist" >/dev/null 2>&1 || true
+  /usr/libexec/PlistBuddy -c "Add :SUPublicEDKey string ${SPARKLE_PUBLIC_ED_KEY}" "$APP/Contents/Info.plist"
+fi
 # A self-signed certificate has no Apple timestamp. Skipping the timestamp
 # keeps the signature valid without a paid developer account.
 sign_args=(--force --timestamp=none --sign "$IDENTITY" --identifier "com.hilleldror.pat")

@@ -9,6 +9,9 @@ let package = Package(
     products: [
         .executable(name: "PAT", targets: ["PAT"]),
     ],
+    dependencies: [
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.7.1"),
+    ],
     targets: [
         .target(
             name: "CSQLite",
@@ -28,7 +31,10 @@ let package = Package(
         ),
         .executableTarget(
             name: "PAT",
-            dependencies: ["PATCore"],
+            dependencies: [
+                "PATCore",
+                .product(name: "Sparkle", package: "Sparkle", condition: .when(platforms: [.macOS])),
+            ],
             swiftSettings: [
                 .define("DEBUG", .when(configuration: .debug)),
             ]

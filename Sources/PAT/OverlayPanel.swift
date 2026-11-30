@@ -8,6 +8,7 @@ import AppKit
 final class OverlayPanel: NSPanel {
     var hitTester: ((NSPoint) -> Bool)?
     var dragLock = false
+    var onKeyDown: ((NSEvent) -> Bool)?
     private var tracker: Timer?
 
     init(contentRect: NSRect) {
@@ -40,6 +41,11 @@ final class OverlayPanel: NSPanel {
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    override func keyDown(with event: NSEvent) {
+        if onKeyDown?(event) == true { return }
+        super.keyDown(with: event)
+    }
 
     func startTracking() {
         let timer = Timer(timeInterval: 1.0 / 20.0, repeats: true) { [weak self] _ in

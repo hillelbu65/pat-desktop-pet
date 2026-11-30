@@ -61,6 +61,8 @@ enum Clay {
 struct PebbleView: View {
     var state: PebbleState
     var isCapturing: Bool
+    var updatePending: Bool = false
+    var look: CGSize = .zero
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -98,7 +100,7 @@ struct PebbleView: View {
         guard !reduceMotion else { return false }
         switch state {
         case .idle, .sleep, .thinking: return true
-        default: return false
+        default: return updatePending
         }
     }
 
@@ -214,7 +216,7 @@ struct PebbleView: View {
             eye(scale: face.leftScale, kind: face.kind, tilt: face.leftTilt)
             eye(scale: face.rightScale, kind: face.kind, tilt: face.rightTilt)
         }
-        .offset(y: face.y)
+        .offset(x: look.width * 5, y: face.y + look.height * 4)
     }
 
     private func eye(scale: CGFloat, kind: EyeKind, tilt: Double) -> some View {
@@ -262,12 +264,16 @@ struct PebbleView: View {
     }
 
     private func seed(at date: Date) -> some View {
-        Circle()
+        let approval = state == .needsApproval
+        let pulse = updatePending ? 0.35 + 0.25 * (0.5 + 0.5 * Darwin.sin(date.timeIntervalSinceReferenceDate * 2.2)) : 0
+        return Circle()
             .fill(Clay.seed(scheme))
             .frame(width: 14, height: 14)
             .shadow(
-                color: state == .needsApproval ? Clay.seed(scheme).opacity(0.9) : .clear,
-                radius: state == .needsApproval ? 8 : 0
+                color: approval
+                    ? Clay.seed(scheme).opacity(0.9)
+                    : Clay.seed(scheme).opacity(pulse),
+                radius: approval ? 8 : (updatePending ? 12 : 0)
             )
             .offset(seedOffset(at: date))
     }

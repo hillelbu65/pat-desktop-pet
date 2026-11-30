@@ -13,5 +13,6 @@ dist/
 *.p12
 *.pem
 *.key
+sparkle-eddsa-seed
 pat-dev.cfg
 .idea/

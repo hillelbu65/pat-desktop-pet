@@ -45,13 +45,37 @@ enum StatusMenu {
         sharing.state = model.hideWhileScreenSharing ? .on : .off
         menu.addItem(sharing)
 
-        let detected = NSMenuItem(
-            title: model.screenSharing ? "Screen sharing: Detected" : "Screen sharing: Not detected",
-            action: nil,
-            keyEquivalent: ""
-        )
-        detected.isEnabled = false
-        menu.addItem(detected)
+        if model.isConcealed, model.shareConceals, !model.presenting, !model.fullscreen, let explanation = model.share.explanation {
+            let hidden = NSMenuItem(title: "Hidden: \(explanation)", action: nil, keyEquivalent: "")
+            hidden.isEnabled = false
+            menu.addItem(hidden)
+            menu.addItem(item("Show anyway", #selector(PetController.showAnyway(_:)), target))
+        } else if let explanation = model.share.explanation, model.share.badge {
+            let badge = NSMenuItem(title: explanation, action: nil, keyEquivalent: "")
+            badge.isEnabled = false
+            menu.addItem(badge)
+        } else {
+            let detected = NSMenuItem(title: "Screen sharing: Not detected", action: nil, keyEquivalent: "")
+            detected.isEnabled = false
+            menu.addItem(detected)
+        }
+
+        menu.addItem(.separator())
+        menu.addItem(item("Check for Updates", #selector(PetController.checkForUpdates(_:)), target))
+        let checks = item("Update automatically", #selector(PetController.toggleAutomaticChecks(_:)), target)
+        checks.state = model.automaticUpdateChecks ? .on : .off
+        menu.addItem(checks)
+        let ask = item("Install updates: Ask me", #selector(PetController.chooseAskToInstall(_:)), target)
+        ask.state = model.updateInstallMode == .ask ? .on : .off
+        menu.addItem(ask)
+        let automatic = item("Install updates: Automatically", #selector(PetController.chooseAutomaticInstall(_:)), target)
+        automatic.state = model.updateInstallMode == .automatic ? .on : .off
+        menu.addItem(automatic)
+        if let status = model.updateStatus, !status.isEmpty {
+            let line = NSMenuItem(title: status, action: nil, keyEquivalent: "")
+            line.isEnabled = false
+            menu.addItem(line)
+        }
 
         menu.addItem(.separator())
         menu.addItem(aiMenu())
@@ -89,7 +113,9 @@ enum StatusMenu {
     private static func statusTitle(_ model: PetModel) -> String {
         if model.presenting && model.isConcealed { return "Pebble is off-screen (Presenting)" }
         if model.fullscreen && model.isConcealed { return "Pebble is off-screen (full screen)" }
-        if model.screenSharing && model.isConcealed { return "Pebble is off-screen (screen sharing)" }
+        if model.shareConceals && model.isConcealed {
+            return "Pebble is off-screen (\(model.share.explanation ?? "screen sharing"))"
+        }
         return "Pebble: \(model.state.menuTitle)"
     }
 

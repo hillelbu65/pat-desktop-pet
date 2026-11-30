@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Installs or updates PAT from the latest GitHub Release.
-# Read it first: https://github.com/hillelbu65/pat-desktop-pet/blob/main/Scripts/install.sh
+# Installs or updates PAT from one GitHub Release.
+# The zip URL is pinned to a tag. It is not releases/latest/download.
 #
 # curl does not mark the zip as quarantined, so the first open is not
 # stopped by Gatekeeper. This script does not change Gatekeeper.
@@ -12,7 +12,17 @@ if [[ "$(uname)" != "Darwin" ]]; then
   exit 1
 fi
 
-base="https://github.com/hillelbu65/pat-desktop-pet/releases/latest/download"
+repo="https://github.com/hillelbu65/pat-desktop-pet"
+tag="__PAT_RELEASE_TAG__"
+if [[ "$tag" == __PAT_RELEASE_TAG__ ]]; then
+  tag="$(curl -fsSL "https://api.github.com/repos/hillelbu65/pat-desktop-pet/releases/latest" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)"
+fi
+if [[ -z "$tag" || "$tag" != v* ]]; then
+  echo "Could not pin a PAT release tag. Nothing was installed." >&2
+  exit 1
+fi
+
+base="${repo}/releases/download/${tag}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 

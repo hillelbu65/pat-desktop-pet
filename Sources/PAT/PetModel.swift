@@ -1,7 +1,16 @@
 #if os(macOS)
 import Combine
+import CoreGraphics
 import Foundation
 import PATCore
+
+struct RingButtonModel: Identifiable, Equatable {
+    var id: String
+    var title: String
+    var symbol: String
+    /// Window coordinates, origin at the bottom left.
+    var center: CGPoint
+}
 
 final class PetModel: ObservableObject {
     @Published var state: PebbleState = .idle
@@ -9,22 +18,61 @@ final class PetModel: ObservableObject {
     @Published var approval: ApprovalRequest?
     @Published var approvalNote: String?
     @Published var hideWhileScreenSharing = true
-    @Published var screenSharing = false
+    @Published var share = ShareVerdict(concealPebble: false, collapseCards: false, badge: false, explanation: nil)
     @Published var fullscreen = false
     @Published var presenting = false
+    @Published var showDespiteShare = false
     @Published var databaseAvailable = true
+    @Published var ringOpen = false
+    @Published var ringButtons: [RingButtonModel] = []
+    @Published var ringSelection = 0
+    @Published var ringShowsLabels = true
+    @Published var isDragging = false
+    @Published var dragLook = CGSize.zero
+    @Published var askOpen = false
+    @Published var askText = ""
+    @Published var welcomeText: String?
+    @Published var updatedNotice: String?
+    @Published var updateOffer: UpdateOffer?
+    @Published var updateSnoozed = false
+    @Published var updateUserInitiated = false
+    @Published var updateInstallMode = UpdateInstallMode.ask
+    @Published var automaticUpdateChecks = true
+    @Published var updateStatus: String?
+    @Published var reduceMotion = false
 
-    var isConcealed: Bool {
-        PrivacyGate(
-            hideWhileScreenSharing: hideWhileScreenSharing,
-            screenSharing: screenSharing,
-            fullscreen: fullscreen,
-            presenting: presenting
-        ).shouldConceal
-    }
+    var isConcealed: Bool { gate.pebbleConcealed }
+
+    var cardsCollapsed: Bool { gate.cardsCollapsed }
+
+    var shareConceals: Bool { share.concealPebble }
+
+    var updatePending: Bool { updateOffer != nil }
 
     var showsApprovalCard: Bool {
-        state == .needsApproval && approval != nil && !isConcealed
+        state == .needsApproval && approval != nil && !cardsCollapsed && !isDragging && !ringOpen
+    }
+
+    var showsUpdateCard: Bool {
+        guard updateOffer != nil else { return false }
+        return UpdatePolicy.shouldPresentUpdateCard(
+            idle: state == .idle,
+            cardsCollapsed: cardsCollapsed,
+            dragging: isDragging,
+            ringOpen: ringOpen,
+            snoozed: updateSnoozed,
+            userInitiated: updateUserInitiated
+        )
+    }
+
+    private var gate: PrivacyGate {
+        PrivacyGate(
+            hideWhileScreenSharing: hideWhileScreenSharing,
+            verdict: share,
+            fullscreen: fullscreen,
+            presenting: presenting,
+            showPebbleDespiteShare: showDespiteShare
+        )
     }
 }
 #endif

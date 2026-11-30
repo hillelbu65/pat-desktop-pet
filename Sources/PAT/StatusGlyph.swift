@@ -3,7 +3,7 @@ import AppKit
 import PATCore
 
 enum StatusGlyph {
-    static func image(for state: PebbleState, capturing: Bool) -> NSImage {
+    static func image(for state: PebbleState, capturing: Bool, shareHidden: Bool = false) -> NSImage {
         let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
             let ink = capturing ? NSColor.labelColor : NSColor.black
             ink.setStroke()
@@ -12,7 +12,11 @@ enum StatusGlyph {
             dome.lineWidth = 1.4
             dome.stroke()
             drawEyes(for: state, ink: ink)
-            drawCue(for: state, ink: ink)
+            if shareHidden {
+                stroke(from: NSPoint(x: 2, y: 4), to: NSPoint(x: 14, y: 13))
+            } else {
+                drawCue(for: state, ink: ink)
+            }
             if capturing {
                 let dark = NSAppearance.currentDrawing().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
                 let lilac = dark

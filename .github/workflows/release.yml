@@ -52,6 +52,20 @@ jobs:
           fi
           echo "name=$TAG" >> "$GITHUB_OUTPUT"
 
+      - name: Require the Sparkle update key
+        env:
+          SPARKLE_EDDSA_PRIVATE_KEY: ${{ secrets.SPARKLE_EDDSA_PRIVATE_KEY }}
+        run: |
+          set +x
+          set -euo pipefail
+          if [[ -z "${SPARKLE_EDDSA_PRIVATE_KEY:-}" ]]; then
+            echo "::error::Add SPARKLE_EDDSA_PRIVATE_KEY to the release environment. It is the base64 Ed25519 seed from Scripts/generate-sparkle-key.sh, separate from the .p12. Do not commit it."
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$SPARKLE_EDDSA_PRIVATE_KEY" > "${RUNNER_TEMP}/sparkle-seed"
+          chmod 600 "${RUNNER_TEMP}/sparkle-seed"
+
       - name: Import the PAT Development certificate
         env:
           MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
@@ -68,6 +82,25 @@ jobs:
 
       - name: Test
         run: swift test
+
+      - name: Derive the Sparkle public key
+        run: |
+          set +x
+          set -euo pipefail
+          public="$(swift - "${RUNNER_TEMP}/sparkle-seed" <<'SWIFT'
+          import CryptoKit
+          import Foundation
+          let raw = try String(contentsOfFile: CommandLine.arguments[1], encoding: .utf8)
+              .trimmingCharacters(in: .whitespacesAndNewlines)
+          guard let data = Data(base64Encoded: raw), data.count == 32 else {
+              fputs("SPARKLE_EDDSA_PRIVATE_KEY must be a base64 32-byte Ed25519 seed.\n", stderr)
+              exit(1)
+          }
+          let key = try Curve25519.Signing.PrivateKey(rawRepresentation: data)
+          print(key.publicKey.rawRepresentation.base64EncodedString())
+          SWIFT
+          )"
+          echo "SPARKLE_PUBLIC_ED_KEY=${public}" >> "$GITHUB_ENV"
 
       - name: Package the app
         env:
@@ -94,6 +127,48 @@ jobs:
           )
           ls -lh dist/PAT.dmg dist/PAT.zip dist/PAT.dmg.sha256 dist/PAT.zip.sha256
 
+      - name: Sign the update feed
+        env:
+          TAG: ${{ steps.tag.outputs.name }}
+        run: |
+          set +x
+          set -euo pipefail
+          curl -fsSL -o "${RUNNER_TEMP}/Sparkle.tar.xz" https://github.com/sparkle-project/Sparkle/releases/download/2.7.1/Sparkle-2.7.1.tar.xz
+          tar -xJf "${RUNNER_TEMP}/Sparkle.tar.xz" -C "${RUNNER_TEMP}"
+          tool="$(find "${RUNNER_TEMP}" -name sign_update -type f | head -n 1)"
+          test -n "$tool"
+          chmod +x "$tool"
+          signature="$("$tool" dist/PAT.zip --ed-key-file "${RUNNER_TEMP}/sparkle-seed")"
+          rm -f "${RUNNER_TEMP}/sparkle-seed"
+          ed="$(printf '%s\n' "$signature" | sed -n 's/.*edSignature="\([^"]*\)".*/\1/p')"
+          test -n "$ed"
+          sha="$(awk '{print $1}' dist/PAT.zip.sha256)"
+          bytes="$(stat -f%z dist/PAT.zip)"
+          version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' dist/PAT.app/Contents/Info.plist)"
+          short="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' dist/PAT.app/Contents/Info.plist)"
+          sed "s/__PAT_RELEASE_TAG__/${TAG}/g" Scripts/install.sh > dist/install.sh
+          chmod 755 dist/install.sh
+          published="$(date -u '+%a, %d %b %Y %H:%M:%S GMT')"
+          {
+            echo '<?xml version="1.0" encoding="utf-8"?>'
+            echo '<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">'
+            echo '  <channel>'
+            echo '    <title>PAT</title>'
+            echo '    <item>'
+            echo "      <title>PAT ${short}</title>"
+            echo "      <pubDate>${published}</pubDate>"
+            echo "      <sparkle:version>${version}</sparkle:version>"
+            echo "      <sparkle:shortVersionString>${short}</sparkle:shortVersionString>"
+            echo '      <description><![CDATA[Pebble stays when Zoom is only open.'
+            echo 'Dragging follows the cursor.'
+            echo 'Updates ask before they install.'
+            echo "sha256:${sha}]]></description>"
+            echo "      <enclosure url=\"https://github.com/hillelbu65/pat-desktop-pet/releases/download/${TAG}/PAT.zip\" sparkle:edSignature=\"${ed}\" sparkle:sha256=\"${sha}\" length=\"${bytes}\" type=\"application/octet-stream\"/>"
+            echo '    </item>'
+            echo '  </channel>'
+            echo '</rss>'
+          } > dist/appcast.xml
+
       - name: Publish the GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -105,7 +180,7 @@ jobs:
             echo 'להתקנה: פתחו Terminal והדביקו את השורה הזו'
             echo
             echo '```'
-            echo 'curl -fsSL https://raw.githubusercontent.com/hillelbu65/pat-desktop-pet/main/Scripts/install.sh | bash'
+            echo "curl -fsSL https://github.com/hillelbu65/pat-desktop-pet/releases/download/${TAG}/install.sh | bash"
             echo '```'
             echo
             echo 'או הורידו את PAT.dmg, גררו את PAT אל Applications, ובפתיחה הראשונה בחרו Open Anyway ב-System Settings → Privacy & Security.'
@@ -114,12 +189,15 @@ jobs:
             cat dist/PAT.dmg.sha256
             cat dist/PAT.zip.sha256
             echo '```'
+            echo
+            echo 'Pebble stays when Zoom is only open. Dragging follows the cursor. Updates ask before they install.'
           } > "$notes"
+          assets=(dist/PAT.dmg dist/PAT.zip dist/PAT.dmg.sha256 dist/PAT.zip.sha256 dist/install.sh dist/appcast.xml)
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/PAT.dmg dist/PAT.zip dist/PAT.dmg.sha256 dist/PAT.zip.sha256 --clobber
+            gh release upload "$TAG" "${assets[@]}" --clobber
             gh release edit "$TAG" --notes-file "$notes"
           else
-            gh release create "$TAG" dist/PAT.dmg dist/PAT.zip dist/PAT.dmg.sha256 dist/PAT.zip.sha256 \
+            gh release create "$TAG" "${assets[@]}" \
               --title "PAT $TAG" \
               --notes-file "$notes"
           fi
