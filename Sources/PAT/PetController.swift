@@ -317,7 +317,7 @@ final class PetController: NSObject, NSMenuDelegate {
     }
 
     private func pointerDragged(_ event: NSEvent) {
-        guard let panel, var pointer else { return }
+        guard var pointer else { return }
         let cursor = NSEvent.mouseLocation
         pointer.samples.append((event.timestamp, cursor))
         if pointer.samples.count > 8 { pointer.samples.removeFirst() }

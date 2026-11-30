@@ -154,7 +154,11 @@ final class SparkleUpdateController: NSObject, SPUUpdaterDelegate {
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let after = Self.paths(in: directory)
             guard let path = UpdatePolicy.exactNewFile(before: before, after: after, fileName: name) else {
-                DispatchQueue.main.async { self?.noteHash(ok: false) }
+                DispatchQueue.main.async {
+                    self?.actualSHA256 = ""
+                    self?.requirementMatches = false
+                    self?.settle()
+                }
                 return
             }
             let zip = URL(fileURLWithPath: path)
