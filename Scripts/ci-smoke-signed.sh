@@ -11,6 +11,7 @@ if [[ "$(uname)" != "Darwin" ]]; then
   echo "The signed smoke test runs on a Mac." >&2
   exit 1
 fi
+echo "SMOKE_MACOS_VERSION=$(sw_vers -productVersion) build $(sw_vers -buildVersion)"
 
 BIN="${PAT_BINARY:-}"
 if [[ -z "$BIN" ]]; then
@@ -135,25 +136,49 @@ wait "$APP_PID" >/dev/null 2>&1 || true
 APP_PID=""
 echo "Signed PAT stayed up and mapped Sparkle from the app bundle."
 
-# Re-signing Sparkle with PAT's own certificate satisfies library validation by
-# itself, so stripping the entitlement from that bundle still loads Sparkle.
-# The control that isolates the entitlement signs Sparkle with a second
-# throwaway certificate, then launches once without the entitlement and once with it.
+if [[ -e "$ROOT/Support/PAT.entitlements" ]]; then
+  if [[ -s "$ROOT/Support/PAT.entitlements" ]] || grep -q '<key>' "$ROOT/Support/PAT.entitlements"; then
+    echo "PAT.entitlements must not exist with content." >&2
+    exit 1
+  fi
+fi
+
+reject_runtime_exceptions() {
+  local target="$1"
+  local dump
+  dump="$(codesign -d --entitlements - "$target" 2>&1 || true)"
+  if printf '%s\n' "$dump" | grep -q 'com.apple.security.cs.'; then
+    echo "Runtime exception entitlement on $target" >&2
+    printf '%s\n' "$dump" >&2
+    exit 1
+  fi
+}
+reject_runtime_exceptions "$ROOT/dist/PAT.app"
+FW_CHECK="$ROOT/dist/PAT.app/Contents/Frameworks/Sparkle.framework/Versions/B"
+if [[ -f "$FW_CHECK/Autoupdate" ]]; then
+  reject_runtime_exceptions "$FW_CHECK/Autoupdate"
+fi
+if [[ -d "$FW_CHECK/Updater.app" ]]; then
+  reject_runtime_exceptions "$FW_CHECK/Updater.app"
+fi
+if [[ -d "$FW_CHECK/XPCServices/Downloader.xpc" ]]; then
+  reject_runtime_exceptions "$FW_CHECK/XPCServices/Downloader.xpc"
+fi
+if ! codesign -d --verbose=4 "$ROOT/dist/PAT.app" 2>&1 | grep -F 'runtime' >/dev/null; then
+  echo "Hardened Runtime is not enabled on PAT.app." >&2
+  exit 1
+fi
+
+# Library validation is on. Sparkle signed by a second certificate must be
+# rejected, and the dyld or crash text has to name that signature mismatch.
 resign_sparkle_as_other() {
   local app="$1"
   local fw="$app/Contents/Frameworks/Sparkle.framework/Versions/B"
-  local target ident preserve
   sign_other() {
     target="$1"
-    ident="$(codesign -dv "$target" 2>&1 | awk -F= '/^Identifier=/ {print $2; exit}')"
-    preserve=()
-    if [[ "$target" == *Downloader.xpc ]]; then
-      preserve+=(--preserve-metadata=entitlements)
-    fi
     codesign --force --options runtime --timestamp=none \
       --sign "$OTHER" \
       --keychain "$KEYCHAIN" \
-      ${preserve[@]+"${preserve[@]}"} \
       "$target"
   }
   if [[ -d "$fw/XPCServices" ]]; then
@@ -168,7 +193,9 @@ resign_sparkle_as_other() {
       sign_other "$xpc"
     done
   fi
-  [[ -f "$fw/Autoupdate" ]] && sign_other "$fw/Autoupdate"
+  if [[ -f "$fw/Autoupdate" ]]; then
+    sign_other "$fw/Autoupdate"
+  fi
   if [[ -d "$fw/Updater.app" ]]; then
     [[ -f "$fw/Updater.app/Contents/MacOS/Updater" ]] && sign_other "$fw/Updater.app/Contents/MacOS/Updater"
     sign_other "$fw/Updater.app"
@@ -178,12 +205,9 @@ resign_sparkle_as_other() {
 
 sign_app() {
   local app="$1"
-  local entitlements="${2:-}"
-  local args=(--force --options runtime --timestamp=none --sign "$IDENTITY" --keychain "$KEYCHAIN")
-  if [[ -n "$entitlements" ]]; then
-    args+=(--entitlements "$entitlements")
-  fi
-  codesign "${args[@]}" \
+  codesign --force --options runtime --timestamp=none \
+    --sign "$IDENTITY" \
+    --keychain "$KEYCHAIN" \
     --identifier "com.hilleldror.pat" \
     -r="designated => identifier \"com.hilleldror.pat\" and certificate leaf = H\"$LEAF\"" \
     "$app"
@@ -203,33 +227,38 @@ NEG="$WORK/PAT-other-sparkle.app"
 cp -R "$ROOT/dist/PAT.app" "$NEG"
 resign_sparkle_as_other "$NEG"
 sign_app "$NEG"
-if codesign -d --entitlements :- "$NEG" 2>/dev/null | grep -q disable-library-validation; then
-  echo "The negative build still has disable-library-validation." >&2
-  exit 1
-fi
-"$NEG/Contents/MacOS/PAT" >/tmp/pat-negative-smoke.log 2>&1 &
+NEG_LOG="/tmp/pat-negative-smoke.log"
+: >"$NEG_LOG"
+"$NEG/Contents/MacOS/PAT" >"$NEG_LOG" 2>&1 &
 NEG_PID=$!
 sleep 5
 if sparkle_mapped "$NEG" "$NEG_PID"; then
-  echo "PAT launched and loaded Sparkle without disable-library-validation." >&2
-  cat /tmp/pat-negative-smoke.log >&2 || true
+  echo "Sparkle stayed loaded after it was signed by a second certificate." >&2
+  cat "$NEG_LOG" >&2 || true
   exit 1
 fi
 kill "$NEG_PID" >/dev/null 2>&1 || true
 wait "$NEG_PID" >/dev/null 2>&1 || true
 NEG_PID=""
-echo "Without the library-validation exception, a differently signed Sparkle did not stay loaded."
-
-sign_app "$NEG" "$ROOT/Support/PAT.entitlements"
-"$NEG/Contents/MacOS/PAT" >/tmp/pat-exception-smoke.log 2>&1 &
-NEG_PID=$!
-sleep 5
-if ! sparkle_mapped "$NEG" "$NEG_PID"; then
-  echo "The library-validation exception did not allow the differently signed Sparkle to load." >&2
-  cat /tmp/pat-exception-smoke.log >&2 || true
+evidence="$(cat "$NEG_LOG" 2>/dev/null || true)"
+report_dir="$HOME/Library/Logs/DiagnosticReports"
+if [[ -d "$report_dir" ]]; then
+  recent="$(find "$report_dir" -name 'PAT*' -type f -mmin -2 2>/dev/null || true)"
+  if [[ -n "$recent" ]]; then
+    while IFS= read -r report; do
+      [[ -n "$report" ]] || continue
+      evidence="${evidence}"$'\n'"$(cat "$report" 2>/dev/null || true)"
+    done <<<"$recent"
+  fi
+fi
+if ! printf '%s\n' "$evidence" | grep -q 'Sparkle'; then
+  echo "The launch failed, but the output never mentioned Sparkle." >&2
+  printf '%s\n' "$evidence" >&2
   exit 1
 fi
-kill "$NEG_PID" >/dev/null 2>&1 || true
-wait "$NEG_PID" >/dev/null 2>&1 || true
-NEG_PID=""
-echo "With the library-validation exception, the differently signed Sparkle loaded."
+if ! printf '%s\n' "$evidence" | grep -Ei 'code signature|code-signature|Team ID|team identifier' >/dev/null; then
+  echo "The launch failed, but not from a code-signature or Team ID mismatch on Sparkle." >&2
+  printf '%s\n' "$evidence" >&2
+  exit 1
+fi
+echo "Library validation rejected the differently signed Sparkle."

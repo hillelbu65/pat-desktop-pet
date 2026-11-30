@@ -51,13 +51,14 @@ jobs:
       - name: Build a release binary
         run: swift build -c release --product PAT
 
-      - name: Check the runtime entitlement
+      - name: Check there is no entitlements file
         run: |
           set -euo pipefail
-          grep -q 'com.apple.security.cs.disable-library-validation' Support/PAT.entitlements
-          if grep -E 'allow-dyld-environment-variables|allow-unsigned-executable-memory' Support/PAT.entitlements; then
-            echo "PAT.entitlements has an exception other than library validation."
-            exit 1
+          if [[ -e Support/PAT.entitlements ]]; then
+            if [[ -s Support/PAT.entitlements ]] || grep -q '<key>' Support/PAT.entitlements; then
+              echo "PAT.entitlements must not exist with content. Hardened Runtime has no exception keys."
+              exit 1
+            fi
           fi
 
       - name: Launch PAT and confirm Sparkle loads

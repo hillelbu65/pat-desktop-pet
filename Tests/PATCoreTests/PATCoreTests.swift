@@ -349,6 +349,27 @@ final class PATCoreTests: XCTestCase {
         XCTAssertEqual(CardKeys.effect(.escape, focused: true, armed: false), .dismiss)
     }
 
+    func testReturnAndApproveDoNothingWhileDetailsAreHidden() {
+        XCTAssertEqual(CardKeys.effect(.return, focused: true, armed: true, detailsHidden: true), .none)
+        XCTAssertFalse(CardApproval.mayApprove(detailsHidden: true, armed: true))
+        XCTAssertFalse(CardApproval.mayApprove(detailsHidden: true, armed: false))
+        XCTAssertFalse(CardApproval.mayApprove(detailsHidden: false, armed: false))
+        XCTAssertTrue(CardApproval.mayApprove(detailsHidden: false, armed: true))
+        XCTAssertEqual(CardKeys.effect(.return, focused: true, armed: true, detailsHidden: false), .approve)
+    }
+
+    func testShowDetailsRestartsTheArmingTimer() {
+        var arming = CardArming()
+        let start = Date(timeIntervalSince1970: 50)
+        arming.note(visible: true, focused: true, now: start)
+        XCTAssertTrue(arming.allows(.primary, now: start.addingTimeInterval(1)))
+        let revealed = start.addingTimeInterval(2)
+        arming.restart(now: revealed)
+        XCTAssertFalse(arming.allows(.primary, now: revealed))
+        XCTAssertFalse(arming.allows(.primary, now: revealed.addingTimeInterval(0.9)))
+        XCTAssertTrue(arming.allows(.primary, now: revealed.addingTimeInterval(1)))
+    }
+
     func testBrowserSharingUsesTheWatcherOnly() {
         let meet = ShareWindow(bundleID: "com.google.Chrome", title: "Meet", layer: 0)
         let open = ScreenShareHeuristic.assess(

@@ -80,7 +80,8 @@ if ! otool -L "$APP/Contents/MacOS/PAT" | grep -q "@rpath/Sparkle.framework"; th
 fi
 
 # A self-signed certificate has no Apple timestamp. Hardened Runtime stays on.
-# The only exception is library validation, so the self-signed app can load Sparkle.
+# There is no entitlements file and no com.apple.security.cs.* exception.
+# Sparkle loads because it is signed with this same certificate.
 # Sign inside out. Do not use --deep.
 # -Z prints the hash. The keychain, when there is one, is a positional argument.
 if [[ -n "${PAT_KEYCHAIN_PATH:-}" ]]; then
@@ -99,21 +100,60 @@ fi
 identifier_of() {
   codesign -dv "$1" 2>&1 | awk -F= '/^Identifier=/ {print $2; exit}'
 }
+# Drop com.apple.security.cs.* and keep any other entitlement Sparkle shipped with.
+# Prints a plist path when something remains, and nothing when the target should be signed bare.
+filtered_entitlements() {
+  local target="$1"
+  local raw filtered
+  raw="$(mktemp)"
+  filtered="$(mktemp)"
+  codesign -d --entitlements :- "$target" >"$raw" 2>/dev/null || true
+  if python3 - "$raw" "$filtered" <<'PY'
+import plistlib, sys
+raw = open(sys.argv[1], "rb").read()
+start = raw.find(b"<?xml")
+if start < 0:
+    start = raw.find(b"<plist")
+if start < 0:
+    sys.exit(1)
+try:
+    data = plistlib.loads(raw[start:])
+except Exception:
+    sys.exit(1)
+if not isinstance(data, dict):
+    sys.exit(1)
+cleaned = {k: v for k, v in data.items() if not str(k).startswith("com.apple.security.cs.")}
+if not cleaned:
+    sys.exit(1)
+with open(sys.argv[2], "wb") as handle:
+    plistlib.dump(cleaned, handle)
+PY
+  then
+    rm -f "$raw"
+    printf '%s\n' "$filtered"
+  else
+    rm -f "$raw" "$filtered"
+  fi
+}
 sign_nested() {
   local target="$1"
-  local ident preserve=()
+  local ident extra=() entitlements
   ident="$(identifier_of "$target")"
   if [[ -z "$ident" ]]; then
     echo "No identifier on $target" >&2
     exit 1
   fi
-  if [[ "$target" == *Downloader.xpc ]]; then
-    preserve+=(--preserve-metadata=entitlements)
+  entitlements="$(filtered_entitlements "$target")"
+  if [[ -n "$entitlements" ]]; then
+    extra+=(--entitlements "$entitlements")
   fi
-  # An empty preserve array is an unbound expansion on macOS bash 3.2.
-  codesign "${sign_args[@]}" ${preserve[@]+"${preserve[@]}"} \
+  # An empty extra array is an unbound expansion on macOS bash 3.2.
+  codesign "${sign_args[@]}" ${extra[@]+"${extra[@]}"} \
     -r="designated => identifier \"$ident\" and certificate leaf = H\"$LEAF\"" \
     "$target"
+  if [[ -n "$entitlements" ]]; then
+    rm -f "$entitlements"
+  fi
 }
 FW="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
 if [[ -d "$FW/XPCServices" ]]; then
@@ -139,7 +179,6 @@ fi
 sign_nested "$APP/Contents/Frameworks/Sparkle.framework"
 codesign "${sign_args[@]}" \
   --identifier "com.hilleldror.pat" \
-  --entitlements "$ROOT/Support/PAT.entitlements" \
   -r="designated => identifier \"com.hilleldror.pat\" and certificate leaf = H\"$LEAF\"" \
   "$APP"
 codesign --verify --strict --verbose=2 "$APP"

@@ -70,7 +70,7 @@ final class PetController: NSObject, NSMenuDelegate {
         let overlay = PassThroughHostingView(
             rootView: PetChromeView(
                 model: model,
-                onAllow: { [weak self] in self?.decide(ApprovalDecision.allowed) },
+                onAllow: { [weak self] in self?.approveFromClick() },
                 onDeny: { [weak self] in self?.decide(ApprovalDecision.denied) },
                 onInstall: { [weak self] in self?.installUpdate() },
                 onLater: { [weak self] in self?.laterUpdate() },
@@ -776,8 +776,16 @@ final class PetController: NSObject, NSMenuDelegate {
         if model.showsUpdateCard {
             installUpdate()
         } else if model.showsApprovalCard {
-            decide(ApprovalDecision.allowed)
+            approveFromClick()
         }
+    }
+
+    /// Approve from Return or a click. Both do nothing while details are hidden or the card is not armed.
+    private func approveFromClick() {
+        let detailsHidden = model.showsApprovalCard && model.detectionLimited && !model.detailsRevealed
+        let armed = model.cardArming.allows(.primary, now: Date())
+        guard CardApproval.mayApprove(detailsHidden: detailsHidden, armed: armed) else { return }
+        decide(ApprovalDecision.allowed)
     }
 
     private func refreshArming() {

@@ -18,6 +18,14 @@ public enum CardKeyEffect: Equatable, Sendable {
     case approve
 }
 
+public enum CardApproval {
+    /// Return and the Approve click share this gate.
+    /// A future Edit action must never approve without returning to the card and its 1 s arming.
+    public static func mayApprove(detailsHidden: Bool, armed: Bool) -> Bool {
+        !detailsHidden && armed
+    }
+}
+
 public enum CardKeys {
     /// A future Edit action must never approve without returning to the card and its 1 s arming.
     public static func effect(
@@ -32,9 +40,11 @@ public enum CardKeys {
         case .escape:
             return focused ? .dismiss : .none
         case .return:
-            // Hidden details are still untrusted. Return waits until they are on screen.
-            if detailsHidden { return .none }
-            return (focused && armed) ? .approve : .none
+            // Hidden details are still untrusted. Return and Approve wait until they are on screen.
+            if CardApproval.mayApprove(detailsHidden: detailsHidden, armed: focused && armed) {
+                return .approve
+            }
+            return .none
         }
     }
 
