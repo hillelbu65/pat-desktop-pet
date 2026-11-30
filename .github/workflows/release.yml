@@ -1,9 +1,9 @@
 name: Release
 
 # Tags v* and a manual run only. Secrets stay on the protected "release"
-# environment, which waits for the owner's approval before this job starts.
-# Do not add pull_request or pull_request_target. A fork pull request must
-# not be able to read the signing certificate.
+# environment. That environment allows tags matching v* and does not require
+# a reviewer. Do not add pull_request or pull_request_target. A fork pull
+# request must not be able to read the signing certificate.
 
 on:
   push:
