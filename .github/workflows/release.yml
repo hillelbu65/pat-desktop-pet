@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag to publish, such as v0.1.0"
+        description: "Tag that already exists, such as v0.1.0. Cut it with: git tag v0.1.0 && git push origin v0.1.0"
         required: true
         type: string
 
@@ -100,11 +100,28 @@ jobs:
           TAG: ${{ steps.tag.outputs.name }}
         run: |
           set -euo pipefail
-          NOTES=$'Download PAT.dmg and PAT.dmg.sha256, then check the file before opening it:\n\nshasum -a 256 -c PAT.dmg.sha256\n\nOpen the disk image and drag PAT onto Applications. The first time you open PAT, macOS asks you to confirm it in System Settings, Privacy & Security, Open Anyway. PAT is not notarized, because notarizing needs a paid Apple Developer membership. The app is signed with a stable certificate, so permission you grant can stay in place when you update.'
+          notes="${RUNNER_TEMP}/release-notes.md"
+          {
+            echo 'להתקנה: פתחו Terminal והדביקו את השורה הזו'
+            echo
+            echo '```'
+            echo 'curl -fsSL https://raw.githubusercontent.com/hillelbu65/pat-desktop-pet/main/Scripts/install.sh | bash'
+            echo '```'
+            echo
+            echo 'או הורידו את PAT.dmg, גררו את PAT אל Applications, ובפתיחה הראשונה בחרו Open Anyway ב-System Settings → Privacy & Security.'
+            echo
+            echo '```'
+            cat dist/PAT.dmg.sha256
+            cat dist/PAT.zip.sha256
+            echo '```'
+          } > "$notes"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/PAT.dmg dist/PAT.zip dist/PAT.dmg.sha256 dist/PAT.zip.sha256 --clobber
+            gh release edit "$TAG" --notes-file "$notes"
           else
-            gh release create "$TAG" dist/PAT.dmg dist/PAT.zip dist/PAT.dmg.sha256 dist/PAT.zip.sha256 --title "PAT $TAG" --notes "$NOTES"
+            gh release create "$TAG" dist/PAT.dmg dist/PAT.zip dist/PAT.dmg.sha256 dist/PAT.zip.sha256 \
+              --title "PAT $TAG" \
+              --notes-file "$notes"
           fi
 
       - name: Remove the temporary keychain

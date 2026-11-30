@@ -38,21 +38,17 @@ Meet the full crew in [BOTS.md](BOTS.md).
 
 ## Install
 
-macOS 13 or later.
+macOS 13 or later. Open Terminal, paste this line, and press Return.
 
-1. Download **PAT.dmg** and **PAT.dmg.sha256** from the [latest release](https://github.com/hillelbu65/pat-desktop-pet/releases/latest). In that folder, check the file: `shasum -a 256 -c PAT.dmg.sha256`
-2. Open the disk image and drag **PAT** onto **Applications**.
-3. Open PAT from Applications.
+```bash
+curl -fsSL https://raw.githubusercontent.com/hillelbu65/pat-desktop-pet/main/Scripts/install.sh | bash
+```
 
-The first open stops on purpose. macOS says it cannot check the app for malicious software, then offers **Open Anyway**. PAT is not notarized, because notarizing needs a paid Apple Developer Program membership, and PAT stays free. After you try to open it once:
+You can [read install.sh](https://github.com/hillelbu65/pat-desktop-pet/blob/main/Scripts/install.sh) before you run it. The same line later updates PAT. The script checks the download and does not turn Gatekeeper off.
 
-1. Open **System Settings → Privacy & Security**.
-2. Choose **Open Anyway** next to the note about PAT.
-3. Confirm **Open**.
+### Disk image
 
-You do this once on that Mac. Later launches open normally. Updates are signed with the same certificate, so Accessibility and Screen Recording permission can stay in place.
-
-The same release also has **PAT.zip** and **PAT.zip.sha256** if you would rather skip the disk image. Check it with the same command (`shasum -a 256 -c PAT.zip.sha256`), unzip it, move PAT to Applications, then do the same first-open step.
+If you would rather click: download [PAT.dmg](https://github.com/hillelbu65/pat-desktop-pet/releases/latest) and `PAT.dmg.sha256`, then `shasum -a 256 -c PAT.dmg.sha256`. Open the disk image, drag PAT onto Applications, and the first time choose **Open Anyway** under **System Settings → Privacy & Security**. That extra click happens once, because a free account cannot notarize the app.
 
 ### If the signing certificate leaks
 
@@ -113,7 +109,16 @@ Releases wait for you before they can see the certificate.
 1. On GitHub, open **Settings → Environments → New environment**. Name it `release`.
 2. Under **Required reviewers**, add yourself. A tag push stays paused until you approve that run.
 3. On that environment, add two **environment secrets** (not repository secrets): `MACOS_CERT_PASSWORD` and `MACOS_CERT_P12_BASE64`. The script above prints the values.
-4. Push a tag such as `v0.1.0`. Approve the waiting run. The Release page then gets `PAT.dmg`, `PAT.zip`, and a `.sha256` file for each.
+4. After this branch is on `main`, cut the first release from that commit:
+
+```bash
+git checkout main
+git pull
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+Approve the waiting run under Actions. The release page then gets `PAT.dmg`, `PAT.zip`, and a `.sha256` file for each. To publish a tag that already exists, open Actions → Release → Run workflow and type that tag. The tag has to be on the repository already.
 
 Keep that same certificate for every release. A new one makes macOS ask for Accessibility and Screen Recording permission again. Pull requests never receive these secrets. They only build and test, unsigned.
 
@@ -214,25 +219,15 @@ Agents working on PAT should read [CLAUDE.md](CLAUDE.md).
 
 <h2>התקנה</h2>
 
-<p>macOS 13 ומעלה. בלי לבנות מהקוד.</p>
+<p>macOS 13 ומעלה. פתחו את Terminal, הדביקו את השורה, והקישו Enter.</p>
 
-<ol>
-<li>מורידים את <strong>PAT.dmg</strong> ואת <strong>PAT.dmg.sha256</strong> מה<a href="https://github.com/hillelbu65/pat-desktop-pet/releases/latest">גרסה האחרונה</a>. באותה תיקייה בודקים את הקובץ: <code>shasum -a 256 -c PAT.dmg.sha256</code></li>
-<li>פותחים את קובץ הדיסק וגוררים את <strong>PAT</strong> אל <strong>Applications</strong>.</li>
-<li>פותחים את PAT מתוך Applications.</li>
-</ol>
+<pre><code>curl -fsSL https://raw.githubusercontent.com/hillelbu65/pat-desktop-pet/main/Scripts/install.sh | bash</code></pre>
 
-<p>הפתיחה הראשונה נעצרת בכוונה. macOS אומר שאי אפשר לבדוק שהאפליקציה נקייה מתוכנה זדונית, ומציע <strong>Open Anyway</strong>. PAT לא עבר נוטריזציה, כי נוטריזציה דורשת מנוי בתשלום ל-Apple Developer Program, ו-PAT נשאר חינם. אחרי שמנסים לפתוח פעם אחת:</p>
+<p>אפשר <a href="https://github.com/hillelbu65/pat-desktop-pet/blob/main/Scripts/install.sh">לקרוא את install.sh</a> לפני שמריצים אותו. אותה שורה אחר כך מעדכנת את PAT. הסקריפט בודק את ההורדה ולא מכבה את Gatekeeper.</p>
 
-<ol>
-<li>פותחים <strong>System Settings → Privacy &amp; Security</strong>.</li>
-<li>בוחרים <strong>Open Anyway</strong> ליד ההודעה על PAT.</li>
-<li>מאשרים <strong>Open</strong>.</li>
-</ol>
+<h3>קובץ דיסק</h3>
 
-<p>עושים את זה פעם אחת על המק הזה. אחר כך PAT נפתח כרגיל. עדכונים חתומים באותו אישור, כדי שהרשאות נגישות והקלטת מסך יוכלו להישאר.</p>
-
-<p>באותו דף גרסה יש גם <strong>PAT.zip</strong> ו-<strong>PAT.zip.sha256</strong>, אם מעדיפים בלי קובץ דיסק. בודקים עם אותה פקודה (<code>shasum -a 256 -c PAT.zip.sha256</code>), מחלצים, מעבירים את PAT אל Applications, ועושים את אותה פתיחה ראשונה.</p>
+<p>אם מעדיפים קליקים: מורידים <a href="https://github.com/hillelbu65/pat-desktop-pet/releases/latest">PAT.dmg</a> ואת <code>PAT.dmg.sha256</code>, ובודקים עם <code>shasum -a 256 -c PAT.dmg.sha256</code>. פותחים את קובץ הדיסק, גוררים את PAT אל Applications, ובפתיחה הראשונה בוחרים <strong>Open Anyway</strong> תחת <strong>System Settings → Privacy &amp; Security</strong>. זה קורה פעם אחת, כי חשבון חינמי לא יכול לעשות נוטריזציה.</p>
 
 <h3>אם אישור החתימה דלף</h3>
 
@@ -294,8 +289,15 @@ cd pat-desktop-pet</code></pre>
 <li>ב-GitHub: <strong>Settings → Environments → New environment</strong>. השם: <code>release</code>.</li>
 <li>תחת <strong>Required reviewers</strong> מוסיפים את עצמכם. דחיפת תגית נשארת בהמתנה עד שמאשרים את הריצה.</li>
 <li>בסביבה הזו מוסיפים שני <strong>environment secrets</strong> (לא סודות של הריפו): <code>MACOS_CERT_PASSWORD</code> ו-<code>MACOS_CERT_P12_BASE64</code>. הסקריפט למעלה מדפיס את הערכים.</li>
-<li>דוחפים תגית כמו <code>v0.1.0</code>. מאשרים את הריצה שממתינה. דף הגרסה מקבל <code>PAT.dmg</code>, <code>PAT.zip</code>, וקובץ <code>.sha256</code> לכל אחד.</li>
+<li>אחרי שהענף הזה על <code>main</code>, חותכים את הגרסה הראשונה:</li>
 </ol>
+
+<pre><code>git checkout main
+git pull
+git tag v0.1.0
+git push origin v0.1.0</code></pre>
+
+<p>מאשרים את הריצה שממתינה תחת Actions. דף הגרסה מקבל <code>PAT.dmg</code>, <code>PAT.zip</code>, וקובץ <code>.sha256</code> לכל אחד. כדי לפרסם תגית שכבר קיימת: Actions → Release → Run workflow, ומקלידים את התגית. התגית צריכה כבר להיות בריפו.</p>
 
 <p>שומרים את אותו אישור לכל גרסה. אישור חדש גורם ל-macOS לבקש שוב הרשאות נגישות והקלטת מסך. בקשות משיכה לא מקבלות את הסודות האלה. הן רק בונות ובודקות, בלי חתימה.</p>
 
