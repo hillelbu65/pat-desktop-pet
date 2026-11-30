@@ -210,7 +210,8 @@ resign_sparkle_as_other() {
 
 sign_app() {
   local app="$1"
-  codesign --force --options runtime --timestamp=none \
+  local options="${2:-runtime}"
+  codesign --force --options "$options" --timestamp=none \
     --sign "$IDENTITY" \
     --keychain "$KEYCHAIN" \
     --identifier "com.hilleldror.pat" \
@@ -235,17 +236,23 @@ team_of() {
 NEG="$WORK/PAT-other-sparkle.app"
 cp -R "$ROOT/dist/PAT.app" "$NEG"
 resign_sparkle_as_other "$NEG"
-sign_app "$NEG"
-pat_team="$(team_of "$NEG/Contents/MacOS/PAT")"
+# runtime,library forces the library-validation bit. A self-signed certificate
+# has no Team ID in the signature, and an unquarantined launch does not reject
+# a second certificate. Quarantine is what makes dyld apply that check.
+sign_app "$NEG" "runtime,library"
 sparkle_bin="$NEG/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle"
+pat_team="$(team_of "$NEG/Contents/MacOS/PAT")"
 sparkle_team="$(team_of "$sparkle_bin")"
 echo "Negative control Team IDs: PAT=${pat_team:-missing} Sparkle=${sparkle_team:-missing}"
-if [[ -z "$pat_team" || "$pat_team" == "not set" || -z "$sparkle_team" || "$sparkle_team" == "not set" || "$pat_team" == "$sparkle_team" ]]; then
-  echo "The negative control needs two different Team IDs." >&2
-  codesign -dv "$NEG/Contents/MacOS/PAT" >&2 || true
-  codesign -dv "$sparkle_bin" >&2 || true
+if ! codesign -dvv "$sparkle_bin" 2>&1 | grep -F "PAT CI Other" >/dev/null; then
+  echo "Sparkle was not signed by the second certificate." >&2
+  codesign -dvv "$sparkle_bin" >&2 || true
   exit 1
 fi
+quarantine="0083;$(date +%s);CI;00000000-0000-0000-0000-000000000000"
+xattr -w com.apple.quarantine "$quarantine" "$NEG"
+xattr -w com.apple.quarantine "$quarantine" "$NEG/Contents/MacOS/PAT"
+xattr -w com.apple.quarantine "$quarantine" "$sparkle_bin"
 NEG_LOG="/tmp/pat-negative-smoke.log"
 : >"$NEG_LOG"
 "$NEG/Contents/MacOS/PAT" >"$NEG_LOG" 2>&1 &
@@ -269,6 +276,10 @@ if [[ -d "$report_dir" ]]; then
       evidence="${evidence}"$'\n'"$(cat "$report" 2>/dev/null || true)"
     done <<<"$recent"
   fi
+fi
+if ! printf '%s\n' "$evidence" | grep -q 'Sparkle'; then
+  extra="$(log show --last 2m --style compact --predicate 'eventMessage CONTAINS "Sparkle"' 2>/dev/null || true)"
+  evidence="${evidence}"$'\n'"${extra}"
 fi
 if ! printf '%s\n' "$evidence" | grep -q 'Sparkle'; then
   echo "The launch failed, but the output never mentioned Sparkle." >&2
