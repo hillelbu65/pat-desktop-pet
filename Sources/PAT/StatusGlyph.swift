@@ -3,16 +3,20 @@ import AppKit
 import PATCore
 
 enum StatusGlyph {
-    static func image(for state: PebbleState, capturing: Bool) -> NSImage {
+    static func image(for state: PebbleState, capturing: Bool, shareHidden: Bool = false) -> NSImage {
         let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
             let ink = capturing ? NSColor.labelColor : NSColor.black
             ink.setStroke()
             ink.setFill()
             let dome = NSBezierPath(ovalIn: NSRect(x: 1.5, y: 2.5, width: 13, height: 11))
-            dome.lineWidth = 1.4
+            dome.lineWidth = 1.5
             dome.stroke()
             drawEyes(for: state, ink: ink)
-            drawCue(for: state, ink: ink)
+            if shareHidden {
+                stroke(from: NSPoint(x: 2, y: 4), to: NSPoint(x: 14, y: 13))
+            } else {
+                drawCue(for: state, ink: ink)
+            }
             if capturing {
                 let dark = NSAppearance.currentDrawing().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
                 let lilac = dark
@@ -46,14 +50,14 @@ enum StatusGlyph {
         case .listening:
             let arc = NSBezierPath()
             arc.appendArc(withCenter: NSPoint(x: 14.2, y: 8), radius: 2.4, startAngle: 300, endAngle: 60, clockwise: false)
-            arc.lineWidth = 1.2
+            arc.lineWidth = 1.5
             arc.stroke()
         case .thinking:
             NSBezierPath(ovalIn: NSRect(x: 7.4, y: 14.6, width: 2.2, height: 2.2)).fill()
         case .working:
             let arc = NSBezierPath()
             arc.appendArc(withCenter: NSPoint(x: 8, y: 8), radius: 7.2, startAngle: 300, endAngle: 20, clockwise: false)
-            arc.lineWidth = 1.3
+            arc.lineWidth = 1.5
             arc.stroke()
         case .needsApproval:
             NSBezierPath(ovalIn: NSRect(x: 12.2, y: 12.2, width: 4.2, height: 4.2)).fill()
@@ -77,7 +81,7 @@ enum StatusGlyph {
         let line = NSBezierPath()
         line.move(to: start)
         line.line(to: end)
-        line.lineWidth = 1.3
+        line.lineWidth = 1.5
         line.lineCapStyle = .round
         line.stroke()
     }

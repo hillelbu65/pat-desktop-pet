@@ -45,13 +45,39 @@ enum StatusMenu {
         sharing.state = model.hideWhileScreenSharing ? .on : .off
         menu.addItem(sharing)
 
-        let detected = NSMenuItem(
-            title: model.screenSharing ? "Screen sharing: Detected" : "Screen sharing: Not detected",
-            action: nil,
-            keyEquivalent: ""
-        )
-        detected.isEnabled = false
-        menu.addItem(detected)
+        if model.isConcealed, model.shareConceals, !model.presenting, !model.fullscreen, let explanation = model.share.explanation {
+            let hidden = NSMenuItem(title: "Hidden: \(explanation)", action: nil, keyEquivalent: "")
+            hidden.isEnabled = false
+            menu.addItem(hidden)
+            menu.addItem(item(text("הצג בכל זאת", "Show anyway"), #selector(PetController.showAnyway(_:)), target))
+        } else if model.share.detectionLimited {
+            let limited = NSMenuItem(title: text("זיהוי השיתוף מוגבל", "share detection limited"), action: nil, keyEquivalent: "")
+            limited.isEnabled = false
+            menu.addItem(limited)
+        } else if let explanation = model.share.explanation, model.share.badge {
+            let badge = NSMenuItem(title: explanation, action: nil, keyEquivalent: "")
+            badge.isEnabled = false
+            menu.addItem(badge)
+        } else {
+            let detected = NSMenuItem(title: "Screen sharing: Not detected", action: nil, keyEquivalent: "")
+            detected.isEnabled = false
+            menu.addItem(detected)
+        }
+
+        let look = item(text("הסתכל על המסך", "Look at screen"), #selector(PetController.lookAtScreen(_:)), target)
+        look.isEnabled = RingGate.canOpen(cardsCollapsed: model.cardsCollapsed, concealed: model.isConcealed, entry: .menu)
+        menu.addItem(look)
+
+        menu.addItem(.separator())
+        menu.addItem(item(text("בדוק עדכונים", "Check for Updates"), #selector(PetController.checkForUpdates(_:)), target))
+        let checks = item(text("בדוק עדכונים אוטומטית", "Check for updates automatically"), #selector(PetController.toggleAutomaticChecks(_:)), target)
+        checks.state = model.automaticUpdateChecks ? .on : .off
+        menu.addItem(checks)
+        if let status = model.updateStatus, !status.isEmpty {
+            let line = NSMenuItem(title: status, action: nil, keyEquivalent: "")
+            line.isEnabled = false
+            menu.addItem(line)
+        }
 
         menu.addItem(.separator())
         menu.addItem(aiMenu())
@@ -89,7 +115,9 @@ enum StatusMenu {
     private static func statusTitle(_ model: PetModel) -> String {
         if model.presenting && model.isConcealed { return "Pebble is off-screen (Presenting)" }
         if model.fullscreen && model.isConcealed { return "Pebble is off-screen (full screen)" }
-        if model.screenSharing && model.isConcealed { return "Pebble is off-screen (screen sharing)" }
+        if model.shareConceals && model.isConcealed {
+            return "Pebble is off-screen (\(model.share.explanation ?? "screen sharing"))"
+        }
         return "Pebble: \(model.state.menuTitle)"
     }
 
@@ -114,6 +142,10 @@ enum StatusMenu {
         let parent = NSMenuItem(title: "AI", action: nil, keyEquivalent: "")
         parent.submenu = menu
         return parent
+    }
+
+    private static func text(_ hebrew: String, _ english: String) -> String {
+        Locale.preferredLanguages.first?.hasPrefix("he") == true ? hebrew : english
     }
 
     private static func item(_ title: String, _ action: Selector, _ target: AnyObject) -> NSMenuItem {

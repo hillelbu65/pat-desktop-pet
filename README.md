@@ -41,7 +41,7 @@ Meet the full crew in [BOTS.md](BOTS.md).
 macOS 13 or later. Open Terminal, paste this line, and press Return.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/hillelbu65/pat-desktop-pet/main/Scripts/install.sh | bash
+curl -fsSL https://github.com/hillelbu65/pat-desktop-pet/releases/latest/download/install.sh | bash
 ```
 
 You can [read install.sh](https://github.com/hillelbu65/pat-desktop-pet/blob/main/Scripts/install.sh) before you run it. The same line later updates PAT. The script checks the download and does not turn Gatekeeper off.
@@ -221,7 +221,7 @@ Agents working on PAT should read [CLAUDE.md](CLAUDE.md).
 
 <p>macOS 13 ומעלה. פתחו את Terminal, הדביקו את השורה, והקישו Enter.</p>
 
-<pre><code>curl -fsSL https://raw.githubusercontent.com/hillelbu65/pat-desktop-pet/main/Scripts/install.sh | bash</code></pre>
+<pre><code>curl -fsSL https://github.com/hillelbu65/pat-desktop-pet/releases/latest/download/install.sh | bash</code></pre>
 
 <p>אפשר <a href="https://github.com/hillelbu65/pat-desktop-pet/blob/main/Scripts/install.sh">לקרוא את install.sh</a> לפני שמריצים אותו. אותה שורה אחר כך מעדכנת את PAT. הסקריפט בודק את ההורדה ולא מכבה את Gatekeeper.</p>
 

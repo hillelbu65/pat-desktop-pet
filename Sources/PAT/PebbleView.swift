@@ -61,6 +61,9 @@ enum Clay {
 struct PebbleView: View {
     var state: PebbleState
     var isCapturing: Bool
+    var updatePending: Bool = false
+    var look: CGSize = .zero
+    var ringCue: Bool = false
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -85,7 +88,11 @@ struct PebbleView: View {
                 seed(at: context.date)
                 if isCapturing { captureDot }
             }
-            .scaleEffect(x: scale(at: context.date).x, y: scale(at: context.date).y, anchor: .bottom)
+            .scaleEffect(
+                x: (ringCue ? 0.94 : 1) * scale(at: context.date).x,
+                y: (ringCue ? 0.9 : 1) * scale(at: context.date).y,
+                anchor: .bottom
+            )
             .rotationEffect(.degrees(tilt))
             .opacity(state == .sleep ? 0.9 : 1)
         }
@@ -98,7 +105,7 @@ struct PebbleView: View {
         guard !reduceMotion else { return false }
         switch state {
         case .idle, .sleep, .thinking: return true
-        default: return false
+        default: return updatePending
         }
     }
 
@@ -214,7 +221,7 @@ struct PebbleView: View {
             eye(scale: face.leftScale, kind: face.kind, tilt: face.leftTilt)
             eye(scale: face.rightScale, kind: face.kind, tilt: face.rightTilt)
         }
-        .offset(y: face.y)
+        .offset(x: look.width * 5, y: face.y + look.height * 4)
     }
 
     private func eye(scale: CGFloat, kind: EyeKind, tilt: Double) -> some View {
@@ -235,6 +242,7 @@ struct PebbleView: View {
     }
 
     private func blinked(at date: Date) -> Bool {
+        if ringCue { return true }
         guard state == .idle, needsClock else { return false }
         let phase = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 6.4)
         return phase > 6.15
@@ -262,12 +270,23 @@ struct PebbleView: View {
     }
 
     private func seed(at date: Date) -> some View {
-        Circle()
+        let approval = state == .needsApproval
+        let pulse: Double
+        if updatePending && !reduceMotion {
+            pulse = 0.35 + 0.25 * (0.5 + 0.5 * Darwin.sin(date.timeIntervalSinceReferenceDate * 2.2))
+        } else if updatePending {
+            pulse = 0.55
+        } else {
+            pulse = 0
+        }
+        return Circle()
             .fill(Clay.seed(scheme))
             .frame(width: 14, height: 14)
             .shadow(
-                color: state == .needsApproval ? Clay.seed(scheme).opacity(0.9) : .clear,
-                radius: state == .needsApproval ? 8 : 0
+                color: approval || updatePending
+                    ? Clay.seed(scheme).opacity(approval ? 0.9 : pulse)
+                    : .clear,
+                radius: approval || updatePending ? 8 : 0
             )
             .offset(seedOffset(at: date))
     }
@@ -323,6 +342,8 @@ private struct Expression {
 struct PebbleSliverView: View {
     var isCapturing: Bool
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown = false
 
     var body: some View {
         ZStack(alignment: .trailing) {
@@ -347,6 +368,15 @@ struct PebbleSliverView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .offset(x: shown || reduceMotion ? 0 : 18)
+        .opacity(shown || reduceMotion ? 1 : 0)
+        .onAppear {
+            if reduceMotion {
+                shown = true
+            } else {
+                withAnimation(.easeOut(duration: 0.22)) { shown = true }
+            }
+        }
         .clipped()
         .accessibilityLabel(Text(isCapturing ? "Pebble is hidden and can see the screen" : "Pebble is hidden"))
     }
