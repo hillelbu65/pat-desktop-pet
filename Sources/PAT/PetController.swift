@@ -79,7 +79,8 @@ final class PetController: NSObject, NSMenuDelegate {
                 onAskSubmit: { [weak self] in self?.submitAsk() },
                 onFocusCard: { [weak self] in self?.focusCard() },
                 onCloseCard: { [weak self] in self?.dismissCard() },
-                onOpenLimited: { [weak self] in self?.openLimitedCard() }
+                onOpenLimited: { [weak self] in self?.openLimitedCard() },
+                onShowDetails: { [weak self] in self?.revealCardDetails() }
             )
         )
         overlay.accepts = { [weak self] point in
@@ -740,7 +741,13 @@ final class PetController: NSObject, NSMenuDelegate {
             return false
         }
         // A future Edit action must never approve without returning to the card and its 1 s arming.
-        switch CardKeys.effect(key, focused: model.cardArming.focused, armed: model.cardArming.allows(.primary, now: now)) {
+        let detailsHidden = model.showsApprovalCard && model.detectionLimited && !model.detailsRevealed
+        switch CardKeys.effect(
+            key,
+            focused: model.cardArming.focused,
+            armed: model.cardArming.allows(.primary, now: now),
+            detailsHidden: detailsHidden
+        ) {
         case .none:
             return true
         case .dismiss:
@@ -803,6 +810,10 @@ final class PetController: NSObject, NSMenuDelegate {
 
     func revealCardDetails() {
         model.detailsRevealed = true
+        var arming = model.cardArming
+        arming.restart(now: Date())
+        model.cardArming = arming
+        refreshArming()
     }
 
     private func watchOutside(_ on: Bool) {

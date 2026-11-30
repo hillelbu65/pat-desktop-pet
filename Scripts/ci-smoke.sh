@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Launches an unsigned PAT.app long enough to see that Sparkle loaded.
-# This build does not use Hardened Runtime. The signed release build does.
+# Launches an unsigned PAT.app and checks the dyld load line for the
+# Sparkle binary inside that bundle. A log line that merely mentions
+# Sparkle.framework is not enough.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -27,7 +28,8 @@ if ! otool -l "$APP/Contents/MacOS/PAT" | grep -A2 LC_RPATH | grep -q "@executab
   install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/MacOS/PAT"
 fi
 
-# Unsigned smoke build only. The signed app does not allow dyld environment variables.
+exact="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle")"
+# Unsigned only, so dyld will print library loads. The signed smoke test does not set these.
 DYLD_PRINT_LIBRARIES=1 DYLD_PRINT_LIBRARIES_POST_LAUNCH=1 \
   "$APP/Contents/MacOS/PAT" >/tmp/pat-smoke.log 2>&1 &
 pid=$!
@@ -37,25 +39,12 @@ if ! kill -0 "$pid" 2>/dev/null; then
   cat /tmp/pat-smoke.log >&2 || true
   exit 1
 fi
-loaded=0
-if grep -q "Sparkle.framework" /tmp/pat-smoke.log; then
-  loaded=1
-fi
-if lsof -p "$pid" 2>/dev/null | grep -q "Sparkle.framework"; then
-  loaded=1
-fi
-if vmmap "$pid" 2>/dev/null | grep -q "Sparkle"; then
-  loaded=1
-fi
-if [[ "$loaded" -ne 1 ]]; then
-  echo "Sparkle was not loaded in PAT." >&2
-  echo "---- linked ----" >&2
-  otool -L "$APP/Contents/MacOS/PAT" >&2 || true
-  echo "---- log ----" >&2
+if ! grep -F "$exact" /tmp/pat-smoke.log | grep -i dyld >/dev/null; then
+  echo "dyld did not record a load of $exact." >&2
   cat /tmp/pat-smoke.log >&2 || true
   kill "$pid" >/dev/null 2>&1 || true
   exit 1
 fi
 kill "$pid" >/dev/null 2>&1 || true
 wait "$pid" >/dev/null 2>&1 || true
-echo "PAT stayed up and loaded Sparkle."
+echo "Unsigned PAT stayed up and dyld loaded Sparkle from the bundle."

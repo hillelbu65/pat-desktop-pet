@@ -20,15 +20,26 @@ public enum CardKeyEffect: Equatable, Sendable {
 
 public enum CardKeys {
     /// A future Edit action must never approve without returning to the card and its 1 s arming.
-    public static func effect(_ key: CardKey, focused: Bool, armed: Bool) -> CardKeyEffect {
+    public static func effect(
+        _ key: CardKey,
+        focused: Bool,
+        armed: Bool,
+        detailsHidden: Bool = false
+    ) -> CardKeyEffect {
         switch key {
         case .e:
             return .none
         case .escape:
             return focused ? .dismiss : .none
         case .return:
+            // Hidden details are still untrusted. Return waits until they are on screen.
+            if detailsHidden { return .none }
             return (focused && armed) ? .approve : .none
         }
+    }
+
+    public static func showsReturnHint(armed: Bool, detailsHidden: Bool) -> Bool {
+        armed && !detailsHidden
     }
 }
 
@@ -79,6 +90,13 @@ public struct CardArming: Equatable, Sendable {
             return now.timeIntervalSince(visibleSince) >= Self.armDelay
                 && now.timeIntervalSince(focusedSince) >= Self.armDelay
         }
+    }
+
+    /// Show details starts the one-second wait over.
+    public mutating func restart(now: Date) {
+        armed = false
+        if visible { visibleSince = now } else { visibleSince = nil }
+        if focused { focusedSince = now } else { focusedSince = nil }
     }
 
     public func progress(now: Date) -> Double {

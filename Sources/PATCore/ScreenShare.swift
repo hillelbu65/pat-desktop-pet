@@ -171,7 +171,6 @@ public enum ScreenShareHeuristic {
 
     public static func isShareOrRecordingWindow(_ window: ShareWindow) -> Bool {
         if window.bundleID == captureUIBundleID { return true }
-        if isMenuOrPopupLayer(window.layer) { return false }
         let title = window.title.lowercased()
         let shareMarks = [
             "zoom share",
@@ -181,7 +180,9 @@ public enum ScreenShareHeuristic {
             "sharing your screen",
             "screen share",
         ]
+        // A named share toolbar counts even when it sits on a menu or popup layer.
         if shareMarks.contains(where: { title.contains($0) }) { return true }
+        if isMenuOrPopupLayer(window.layer) { return false }
         guard let id = window.bundleID else { return false }
         let known = meetingBundleIDs.contains(id) || recorderBundleIDs.contains(id)
         if known && window.layer != 0 && isToolbarSized(width: window.width, height: window.height) {

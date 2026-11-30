@@ -38,15 +38,32 @@ public enum RingGeometry {
         let safe = visibleRect.insetBy(dx: margin + hitDiameter / 2, dy: margin + hitDiameter / 2)
         let toward = direction(from: anchor, to: PATPoint(x: visibleRect.midX, y: visibleRect.midY))
         let radius = Self.radius(pebbleRadius: pebbleRadius)
-        return fan(
+        let headings = [toward, toward + Double.pi]
+        var last = fan(
             ids: ids,
             anchor: anchor,
             heading: toward,
             span: Double.pi,
             radius: radius,
-            rightToLeft: rightToLeft,
-            safe: safe
+            rightToLeft: rightToLeft
         )
+        for heading in headings {
+            var span = Double.pi
+            for _ in 0..<16 {
+                let placed = fan(
+                    ids: ids,
+                    anchor: anchor,
+                    heading: heading,
+                    span: span,
+                    radius: radius,
+                    rightToLeft: rightToLeft
+                )
+                last = placed
+                if fits(placed, in: safe) { return placed }
+                span *= 0.82
+            }
+        }
+        return last
     }
 
     public static func fits(_ slots: [RingSlot], in rect: PATRect) -> Bool {
@@ -59,8 +76,7 @@ public enum RingGeometry {
         heading: Double,
         span: Double,
         radius: Double,
-        rightToLeft: Bool,
-        safe: PATRect
+        rightToLeft: Bool
     ) -> [RingSlot] {
         let count = ids.count
         let start = heading - span / 2
@@ -77,24 +93,7 @@ public enum RingGeometry {
         if rightToLeft {
             points = points.map { PATPoint(x: (2 * anchor.x) - $0.x, y: $0.y) }
         }
-        points = shift(points, into: safe)
         return zip(ids, points).map { RingSlot(id: $0.0, center: $0.1) }
-    }
-
-    /// Moves the whole fan without pulling the buttons closer to Pebble.
-    private static func shift(_ points: [PATPoint], into safe: PATRect) -> [PATPoint] {
-        guard let minX = points.map(\.x).min(),
-              let maxX = points.map(\.x).max(),
-              let minY = points.map(\.y).min(),
-              let maxY = points.map(\.y).max() else { return points }
-        var dx = 0.0
-        var dy = 0.0
-        if minX < safe.minX { dx = safe.minX - minX }
-        if maxX + dx > safe.maxX { dx += safe.maxX - (maxX + dx) }
-        if minY < safe.minY { dy = safe.minY - minY }
-        if maxY + dy > safe.maxY { dy += safe.maxY - (maxY + dy) }
-        if dx == 0 && dy == 0 { return points }
-        return points.map { PATPoint(x: $0.x + dx, y: $0.y + dy) }
     }
 
     private static func direction(from: PATPoint, to: PATPoint) -> Double {

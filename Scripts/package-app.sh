@@ -82,11 +82,12 @@ fi
 # A self-signed certificate has no Apple timestamp. Hardened Runtime stays on.
 # The only exception is library validation, so the self-signed app can load Sparkle.
 # Sign inside out. Do not use --deep.
-cert_args=()
+# -Z prints the hash. The keychain, when there is one, is a positional argument.
 if [[ -n "${PAT_KEYCHAIN_PATH:-}" ]]; then
-  cert_args=(-Z "$PAT_KEYCHAIN_PATH")
+  LEAF="$(security find-certificate -c "$IDENTITY" -Z "$PAT_KEYCHAIN_PATH" | awk -F': ' '/SHA-1 hash/ {print $2; exit}' | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+else
+  LEAF="$(security find-certificate -c "$IDENTITY" -Z | awk -F': ' '/SHA-1 hash/ {print $2; exit}' | tr -d ':' | tr '[:lower:]' '[:upper:]')"
 fi
-LEAF="$(security find-certificate -c "$IDENTITY" "${cert_args[@]}" | awk -F': ' '/SHA-1 hash/ {print $2; exit}' | tr -d ':' | tr '[:lower:]' '[:upper:]')"
 if [[ -z "$LEAF" ]]; then
   echo "Could not read the SHA-1 of $IDENTITY." >&2
   exit 1
@@ -109,7 +110,8 @@ sign_nested() {
   if [[ "$target" == *Downloader.xpc ]]; then
     preserve+=(--preserve-metadata=entitlements)
   fi
-  codesign "${sign_args[@]}" "${preserve[@]}" \
+  # An empty preserve array is an unbound expansion on macOS bash 3.2.
+  codesign "${sign_args[@]}" ${preserve[@]+"${preserve[@]}"} \
     -r="designated => identifier \"$ident\" and certificate leaf = H\"$LEAF\"" \
     "$target"
 }

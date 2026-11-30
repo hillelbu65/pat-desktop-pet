@@ -36,6 +36,7 @@ struct PetChromeView: View {
     var onFocusCard: () -> Void
     var onCloseCard: () -> Void
     var onOpenLimited: () -> Void
+    var onShowDetails: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
@@ -56,11 +57,12 @@ struct PetChromeView: View {
                     progress: model.cardArming.progress(now: Date()),
                     reduceMotion: reduceMotion,
                     detailsHidden: model.detectionLimited && !model.detailsRevealed,
+                    titleStaysGeneric: model.detectionLimited,
                     onAllow: onAllow,
                     onDeny: onDeny,
                     onClose: onCloseCard,
                     onFocus: onFocusCard,
-                    onShowDetails: { model.detailsRevealed = true }
+                    onShowDetails: onShowDetails
                 )
                 .frame(width: PetLayout.card.width, height: PetLayout.card.height)
                 .padding(.bottom, PetLayout.margin + PetLayout.pebble.height + PetLayout.gap)

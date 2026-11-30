@@ -12,6 +12,7 @@ struct ApprovalCardView: View {
     var progress: Double = 0
     var reduceMotion: Bool = false
     var detailsHidden: Bool = false
+    var titleStaysGeneric: Bool = false
     var onAllow: () -> Void
     var onDeny: () -> Void
     var onClose: () -> Void = {}
@@ -30,6 +31,12 @@ struct ApprovalCardView: View {
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
+            if titleStaysGeneric {
+                Text(hebrew ? "ייתכן שאתה משתף את המסך" : "You might be sharing your screen")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if !detailsHidden, let detail = request.detail, !detail.isEmpty {
                 Text(detail)
                     .font(.caption)
@@ -77,7 +84,10 @@ struct ApprovalCardView: View {
                     )
                 }
             }
-            CardKeyHints(focused: focused, armed: armed)
+            CardKeyHints(
+                focused: focused,
+                armed: CardKeys.showsReturnHint(armed: armed, detailsHidden: detailsHidden)
+            )
         }
         .overlay(alignment: .topTrailing) {
             Button(action: onClose) {
@@ -110,8 +120,25 @@ struct ApprovalCardView: View {
     }
 
     private var prompt: String {
+        let phrase = ApprovalHeadline.phrase(
+            action: request.action,
+            genericAction: request.genericAction,
+            detailsHidden: titleStaysGeneric
+        )
         let lead = hebrew ? "PAT רוצה:" : "PAT wants to:"
-        return "\(lead) \(request.action)"
+        if hebrew && titleStaysGeneric {
+            return "\(lead) \(hebrewPhrase(phrase))"
+        }
+        return "\(lead) \(phrase)"
+    }
+
+    private func hebrewPhrase(_ phrase: String) -> String {
+        switch phrase {
+        case "send an email": return "לשלוח דוא״ל"
+        case "look at the screen": return "להסתכל על המסך"
+        case "continue": return "להמשיך"
+        default: return phrase
+        }
     }
 }
 #endif

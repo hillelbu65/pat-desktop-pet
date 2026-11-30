@@ -208,6 +208,20 @@ final class PATCoreTests: XCTestCase {
         XCTAssertGreaterThan(leftAsk.center.y, left.y)
         let gap = hypot(leftAsk.center.x - left.x, leftAsk.center.y - left.y)
         XCTAssertGreaterThanOrEqual(gap, 66 + 28 + 18 - 0.2)
+        let corner = PATPoint(x: 1360, y: 90)
+        let cornerFan = RingGeometry.layout(
+            anchor: corner,
+            pebbleRadius: 66,
+            ids: ids,
+            visibleRect: screen,
+            margin: 8,
+            rightToLeft: false
+        )
+        let minimum = 66 + RingGeometry.gapFromPebbleEdge + RingGeometry.buttonDiameter / 2
+        for slot in cornerFan {
+            let distance = hypot(slot.center.x - corner.x, slot.center.y - corner.y)
+            XCTAssertGreaterThanOrEqual(distance, minimum - 0.01)
+        }
     }
 
     private func ltrIds(_ slots: [RingSlot]) -> [String] {
@@ -273,6 +287,29 @@ final class PATCoreTests: XCTestCase {
         XCTAssertTrue(capture.concealPebble)
     }
 
+    func testShareToolbarTitleCountsOnAPopupLayer() {
+        let toolbar = ScreenShareHeuristic.assess(
+            ShareSnapshot(
+                windows: [
+                    ShareWindow(
+                        bundleID: "us.zoom.xos",
+                        title: "zoom share toolbar window",
+                        layer: 101,
+                        width: 28,
+                        height: 28
+                    ),
+                ],
+                frontmostBundleID: "us.zoom.xos",
+                screenWatcherPresent: false,
+                microphoneInUse: false
+            )
+        )
+        XCTAssertTrue(toolbar.concealPebble)
+        XCTAssertTrue(ScreenShareHeuristic.isShareOrRecordingWindow(
+            ShareWindow(bundleID: "us.zoom.xos", title: "zoom share toolbar window", layer: 100, width: 20, height: 20)
+        ))
+    }
+
     func testZoomIdleDoesNotHidePebble() {
         let idle = ScreenShareHeuristic.assess(
             ShareSnapshot(
@@ -298,6 +335,17 @@ final class PATCoreTests: XCTestCase {
         }
         XCTAssertEqual(CardKeys.effect(.return, focused: true, armed: false), .none)
         XCTAssertEqual(CardKeys.effect(.return, focused: true, armed: true), .approve)
+        XCTAssertEqual(CardKeys.effect(.return, focused: true, armed: true, detailsHidden: true), .none)
+        XCTAssertFalse(CardKeys.showsReturnHint(armed: true, detailsHidden: true))
+        XCTAssertTrue(CardKeys.showsReturnHint(armed: true, detailsHidden: false))
+        let specific = "send an email to ada@example.com"
+        let generic = ApprovalHeadline.phrase(action: specific, genericAction: nil, detailsHidden: true)
+        XCTAssertEqual(generic, "send an email")
+        XCTAssertFalse(generic.contains("ada@"))
+        XCTAssertEqual(
+            ApprovalHeadline.phrase(action: specific, genericAction: nil, detailsHidden: false),
+            specific
+        )
         XCTAssertEqual(CardKeys.effect(.escape, focused: true, armed: false), .dismiss)
     }
 

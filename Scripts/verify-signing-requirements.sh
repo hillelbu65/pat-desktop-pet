@@ -15,7 +15,7 @@ check() {
   local dump
   dump="$(codesign -d -r- "$target" 2>&1)"
   printf '%s\n' "$dump"
-  if ! printf '%s\n' "$dump" | grep -F "certificate leaf = H\"$LEAF\"" >/dev/null; then
+  if ! printf '%s\n' "$dump" | grep -iF "certificate leaf = H\"$LEAF\"" >/dev/null; then
     echo "Requirement for $target does not pin certificate leaf = H\"$LEAF\"." >&2
     exit 1
   fi
