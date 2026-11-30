@@ -10,7 +10,9 @@ Pull requests build and test without a signature and without those secrets. The 
 
 ## Library validation without a Team ID
 
-The self-signed certificate has no Team ID. The release app is signed with `--options runtime` only, and it has no `com.apple.security.cs.*` entitlement. Without a Team ID, library validation does not block a differently signed dylib in the real install. `Scripts/install.sh` downloads the zip with curl, which does not set quarantine, then copies `PAT.app` into `/Applications` when that folder is writable, and otherwise into `~/Applications`.
+The self-signed certificate has no Team ID. The release app keeps Hardened Runtime (`--options runtime`). On macOS 27 that is not enough: dyld rejects Sparkle at launch with "different Team IDs" even when the framework is signed by the same certificate. The app therefore has one runtime exception, `com.apple.security.cs.disable-library-validation`, and no other `com.apple.security.cs.*` key. A real Apple Team ID would let that exception go away.
+
+`Scripts/install.sh` downloads the zip with curl, which does not set quarantine, then copies `PAT.app` into `/Applications` when that folder is writable, and otherwise into `~/Applications`.
 
 The barrier is that nobody else can write into the app bundle. Installing into `/Applications` is where macOS App Management protection helps. If `/Applications` is not writable, `install.sh` uses `~/Applications` and prints that macOS App Management protection does not cover that location.
 

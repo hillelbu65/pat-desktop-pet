@@ -51,15 +51,18 @@ jobs:
       - name: Build a release binary
         run: swift build -c release --product PAT
 
-      - name: Check there is no entitlements file
+      - name: Check the only runtime exception
         run: |
           set -euo pipefail
-          if [[ -e Support/PAT.entitlements ]]; then
-            if [[ -s Support/PAT.entitlements ]] || grep -q '<key>' Support/PAT.entitlements; then
-              echo "PAT.entitlements must not exist with content. Hardened Runtime has no exception keys."
-              exit 1
-            fi
-          fi
+          python3 - <<'PY'
+          import plistlib
+          data = plistlib.load(open("Support/PAT.entitlements", "rb"))
+          allowed = "com.apple.security.cs.disable-library-validation"
+          if list(data) != [allowed] or data[allowed] is not True:
+              raise SystemExit(
+                  "PAT.entitlements must contain only disable-library-validation=true"
+              )
+          PY
 
       - name: Launch PAT and confirm Sparkle loads
         run: ./Scripts/ci-smoke.sh

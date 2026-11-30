@@ -79,9 +79,10 @@ if ! otool -L "$APP/Contents/MacOS/PAT" | grep -q "@rpath/Sparkle.framework"; th
   exit 1
 fi
 
-# A self-signed certificate has no Apple timestamp. Hardened Runtime stays on.
-# There is no entitlements file and no com.apple.security.cs.* exception.
-# Sparkle loads because it is signed with this same certificate.
+# A self-signed certificate has no Apple timestamp and no Team ID.
+# Hardened Runtime stays on. macOS 27 treats a missing Team ID as a mismatch
+# and will not load Sparkle, even when the certificate is the same.
+# The only exception is library validation, on the app itself.
 # Sign inside out. Do not use --deep.
 # -Z prints the hash. The keychain, when there is one, is a positional argument.
 if [[ -n "${PAT_KEYCHAIN_PATH:-}" ]]; then
@@ -179,6 +180,7 @@ fi
 sign_nested "$APP/Contents/Frameworks/Sparkle.framework"
 codesign "${sign_args[@]}" \
   --identifier "com.hilleldror.pat" \
+  --entitlements "$ROOT/Support/PAT.entitlements" \
   -r="designated => identifier \"com.hilleldror.pat\" and certificate leaf = H\"$LEAF\"" \
   "$APP"
 codesign --verify --strict --verbose=2 "$APP"

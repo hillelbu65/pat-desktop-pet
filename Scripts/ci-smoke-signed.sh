@@ -117,6 +117,25 @@ LEAF="$(security find-certificate -c "$IDENTITY" -Z "$KEYCHAIN" | awk -F': ' '/S
 export PAT_LEAF_SHA1="$LEAF"
 ./Scripts/verify-signing-requirements.sh "$ROOT/dist/PAT.app"
 
+# macOS 27.2 rejects a hardened-runtime app whose TeamIdentifier is "not set"
+# when it loads Sparkle, even if both are signed by the same certificate.
+# The message is "different Team IDs". This runner is macOS 26 and still
+# maps Sparkle in that case, so a launch that stays up is not the check.
+team_of_app="$(codesign -dv "$ROOT/dist/PAT.app" 2>&1 | awk -F= '/^TeamIdentifier=/ {print $2; exit}')"
+app_ents="$(codesign -d --entitlements - "$ROOT/dist/PAT.app" 2>&1 || true)"
+echo "PAT TeamIdentifier=${team_of_app:-missing}"
+if [[ "$team_of_app" == "not set" || -z "$team_of_app" ]]; then
+  if ! printf '%s\n' "$app_ents" | grep -q 'com.apple.security.cs.disable-library-validation'; then
+    echo "No Team ID and no library-validation exception. macOS 27 will not load Sparkle." >&2
+    exit 1
+  fi
+fi
+if printf '%s\n' "$app_ents" | grep 'com.apple.security.cs.' | grep -v 'disable-library-validation' | grep -q .; then
+  echo "PAT has a runtime exception other than disable-library-validation." >&2
+  printf '%s\n' "$app_ents" >&2
+  exit 1
+fi
+
 sparkle="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$ROOT/dist/PAT.app/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle")"
 want="n${sparkle}"
 
