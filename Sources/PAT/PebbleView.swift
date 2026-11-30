@@ -271,7 +271,14 @@ struct PebbleView: View {
 
     private func seed(at date: Date) -> some View {
         let approval = state == .needsApproval
-        let pulse = updatePending ? 0.35 + 0.25 * (0.5 + 0.5 * Darwin.sin(date.timeIntervalSinceReferenceDate * 2.2)) : 0
+        let pulse: Double
+        if updatePending && !reduceMotion {
+            pulse = 0.35 + 0.25 * (0.5 + 0.5 * Darwin.sin(date.timeIntervalSinceReferenceDate * 2.2))
+        } else if updatePending {
+            pulse = 0.55
+        } else {
+            pulse = 0
+        }
         return Circle()
             .fill(Clay.seed(scheme))
             .frame(width: 14, height: 14)

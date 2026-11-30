@@ -82,8 +82,11 @@ enum WindowList {
             let pid = Int32(number(window[kCGWindowOwnerPID as String]))
             let bundle = bundles[pid]
             let layer = Int(number(window[kCGWindowLayer as String]))
+            let bounds = window[kCGWindowBounds as String] as? [String: Any]
+            let width = number(bounds?["Width"])
+            let height = number(bounds?["Height"])
             if title.isEmpty && bundle == nil { return nil }
-            return ShareWindow(bundleID: bundle, title: title, layer: layer)
+            return ShareWindow(bundleID: bundle, title: title, layer: layer, width: width, height: height)
         }
     }
 

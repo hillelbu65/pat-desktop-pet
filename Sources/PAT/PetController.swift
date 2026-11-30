@@ -78,7 +78,8 @@ final class PetController: NSObject, NSMenuDelegate {
                 onRing: { [weak self] id in self?.runRing(id) },
                 onAskSubmit: { [weak self] in self?.submitAsk() },
                 onFocusCard: { [weak self] in self?.focusCard() },
-                onCloseCard: { [weak self] in self?.dismissCard() }
+                onCloseCard: { [weak self] in self?.dismissCard() },
+                onOpenLimited: { [weak self] in self?.openLimitedCard() }
             )
         )
         overlay.accepts = { [weak self] point in
@@ -112,6 +113,9 @@ final class PetController: NSObject, NSMenuDelegate {
                 self.closeRing()
                 self.watchOutside(false)
             }
+            if self.model.knownShareLocksCards {
+                self.model.limitedCardOpen = false
+            }
             self.showWelcomeIfNeeded()
             self.applyChrome(force: true)
         }
@@ -127,11 +131,6 @@ final class PetController: NSObject, NSMenuDelegate {
             name: NSWindow.didResignKeyNotification,
             object: panel
         )
-        let armTimer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
-            self?.refreshArming()
-        }
-        RunLoop.main.add(armTimer, forMode: .common)
-        self.armTimer = armTimer
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(motionSettingChanged),
@@ -555,7 +554,7 @@ final class PetController: NSObject, NSMenuDelegate {
         let ids: [(String, String, String)] = [
             ("ask", hebrew ? "שאל" : "Ask", "sparkles"),
             ("look", hebrew ? "הסתכל על המסך" : "Look at screen", "eye"),
-            ("presenting", hebrew ? "הצג" : "Presenting", "person.wave.2"),
+            ("presenting", hebrew ? "מצב הצגה" : "Presenting", "person.wave.2"),
             ("hide", hebrew ? "הסתר" : "Hide", "eye.slash"),
             ("settings", hebrew ? "הגדרות" : "Settings", "gearshape"),
         ]
@@ -732,12 +731,25 @@ final class PetController: NSObject, NSMenuDelegate {
             return true
         }
         let letter = event.charactersIgnoringModifiers?.lowercased()
-        let isReturn = event.keyCode == 36 || event.keyCode == 76
-        if isReturn || letter == "e" {
-            if model.cardArming.allows(.primary, now: now) { confirmCard() }
+        let key: CardKey
+        if event.keyCode == 36 || event.keyCode == 76 {
+            key = .return
+        } else if letter == "e" {
+            key = .e
+        } else {
+            return false
+        }
+        // A future Edit action must never approve without returning to the card and its 1 s arming.
+        switch CardKeys.effect(key, focused: model.cardArming.focused, armed: model.cardArming.allows(.primary, now: now)) {
+        case .none:
+            return true
+        case .dismiss:
+            dismissCard()
+            return true
+        case .approve:
+            confirmCard()
             return true
         }
-        return false
     }
 
     private func focusCard() {
@@ -763,10 +775,34 @@ final class PetController: NSObject, NSMenuDelegate {
 
     private func refreshArming() {
         let visible = model.showsApprovalCard || model.showsUpdateCard
+        if visible {
+            if armTimer == nil {
+                let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
+                    self?.refreshArming()
+                }
+                RunLoop.main.add(timer, forMode: .common)
+                armTimer = timer
+            }
+        } else {
+            armTimer?.invalidate()
+            armTimer = nil
+        }
         let focused = (panel?.isKeyWindow == true) && visible
         var arming = model.cardArming
         arming.note(visible: visible, focused: focused, now: Date())
         if arming != model.cardArming { model.cardArming = arming }
+    }
+
+    func openLimitedCard() {
+        guard model.detectionLimited else { return }
+        model.limitedCardOpen = true
+        model.detailsRevealed = false
+        applyChrome(force: true)
+        refreshArming()
+    }
+
+    func revealCardDetails() {
+        model.detailsRevealed = true
     }
 
     private func watchOutside(_ on: Bool) {
@@ -1030,6 +1066,12 @@ final class PetController: NSObject, NSMenuDelegate {
             )
             if isOnScreen(NSRect(origin: origin, size: size)) { return origin }
         }
+        if let last = readSetting("origin.lastDisplay"),
+           let remembered = screen(withID: last),
+           let saved = savedOrigin(on: remembered),
+           isOnScreen(NSRect(origin: saved, size: size)) {
+            return saved
+        }
         let screen = self.screen(containing: NSRect(origin: defaultOrigin(size), size: size))
         if let saved = savedOrigin(on: screen), isOnScreen(NSRect(origin: saved, size: size)) {
             return saved
@@ -1110,6 +1152,7 @@ final class PetController: NSObject, NSMenuDelegate {
         let key = displayKey(screen)
         writeSetting("origin.\(key).x", String(Double(origin.x)))
         writeSetting("origin.\(key).y", String(Double(origin.y)))
+        writeSetting("origin.lastDisplay", key)
     }
 
     private func savedOrigin(on screen: NSScreen?) -> NSPoint? {
@@ -1124,6 +1167,10 @@ final class PetController: NSObject, NSMenuDelegate {
     private func displayKey(_ screen: NSScreen?) -> String {
         let number = screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
         return number?.stringValue ?? "main"
+    }
+
+    private func screen(withID key: String) -> NSScreen? {
+        NSScreen.screens.first { displayKey($0) == key }
     }
 
     private func scheduleReturnToIdle(from expected: PebbleState = .done) {

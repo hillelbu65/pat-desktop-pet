@@ -37,27 +37,16 @@ public enum RingGeometry {
         guard !ids.isEmpty else { return [] }
         let safe = visibleRect.insetBy(dx: margin + hitDiameter / 2, dy: margin + hitDiameter / 2)
         let toward = direction(from: anchor, to: PATPoint(x: visibleRect.midX, y: visibleRect.midY))
-        var span = Double.pi
-        var radius = Self.radius(pebbleRadius: pebbleRadius)
-        let minimum = pebbleRadius + gapFromPebbleEdge + 4
-        var placed = fan(ids: ids, anchor: anchor, heading: toward, span: span, radius: radius, rightToLeft: rightToLeft)
-        for _ in 0..<16 {
-            if fits(placed, in: safe) { return placed }
-            if radius > minimum + 6 {
-                radius -= 6
-            } else {
-                span *= 0.82
-            }
-            placed = fan(
-                ids: ids,
-                anchor: anchor,
-                heading: toward,
-                span: span,
-                radius: max(radius, minimum),
-                rightToLeft: rightToLeft
-            )
-        }
-        return placed
+        let radius = Self.radius(pebbleRadius: pebbleRadius)
+        return fan(
+            ids: ids,
+            anchor: anchor,
+            heading: toward,
+            span: Double.pi,
+            radius: radius,
+            rightToLeft: rightToLeft,
+            safe: safe
+        )
     }
 
     public static func fits(_ slots: [RingSlot], in rect: PATRect) -> Bool {
@@ -70,37 +59,42 @@ public enum RingGeometry {
         heading: Double,
         span: Double,
         radius: Double,
-        rightToLeft: Bool
+        rightToLeft: Bool,
+        safe: PATRect
     ) -> [RingSlot] {
         let count = ids.count
-        let points: [PATPoint] = (0..<count).map { index in
-            let t = count == 1 ? 0 : (Double(index) / Double(count - 1) - 0.5)
-            let angle = heading + t * span
+        let start = heading - span / 2
+        let end = heading + span / 2
+        let highFirst = sin(end) >= sin(start)
+        var points: [PATPoint] = (0..<count).map { index in
+            let t = count == 1 ? 0 : Double(index) / Double(count - 1)
+            let angle = highFirst ? end - t * span : start + t * span
             return PATPoint(
                 x: anchor.x + cos(angle) * radius,
                 y: anchor.y + sin(angle) * radius
             )
         }
-        let top = points.indices.max(by: { points[$0].y < points[$1].y }) ?? 0
-        var order = [top]
-        var step = 1
-        while order.count < count {
-            let right = top + step
-            let left = top - step
-            if right < count { order.append(right) }
-            if left >= 0 && order.count < count { order.append(left) }
-            step += 1
+        if rightToLeft {
+            points = points.map { PATPoint(x: (2 * anchor.x) - $0.x, y: $0.y) }
         }
-        let slots = order.enumerated().map { index, pointIndex in
-            RingSlot(id: ids[index], center: points[pointIndex])
-        }
-        guard rightToLeft else { return slots }
-        return slots.map { slot in
-            RingSlot(
-                id: slot.id,
-                center: PATPoint(x: (2 * anchor.x) - slot.center.x, y: slot.center.y)
-            )
-        }
+        points = shift(points, into: safe)
+        return zip(ids, points).map { RingSlot(id: $0.0, center: $0.1) }
+    }
+
+    /// Moves the whole fan without pulling the buttons closer to Pebble.
+    private static func shift(_ points: [PATPoint], into safe: PATRect) -> [PATPoint] {
+        guard let minX = points.map(\.x).min(),
+              let maxX = points.map(\.x).max(),
+              let minY = points.map(\.y).min(),
+              let maxY = points.map(\.y).max() else { return points }
+        var dx = 0.0
+        var dy = 0.0
+        if minX < safe.minX { dx = safe.minX - minX }
+        if maxX + dx > safe.maxX { dx += safe.maxX - (maxX + dx) }
+        if minY < safe.minY { dy = safe.minY - minY }
+        if maxY + dy > safe.maxY { dy += safe.maxY - (maxY + dy) }
+        if dx == 0 && dy == 0 { return points }
+        return points.map { PATPoint(x: $0.x + dx, y: $0.y + dy) }
     }
 
     private static func direction(from: PATPoint, to: PATPoint) -> Double {

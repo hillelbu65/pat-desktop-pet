@@ -158,11 +158,13 @@ final class PATCoreTests: XCTestCase {
             margin: 8,
             rightToLeft: false
         )
+        XCTAssertEqual(slots.map(\.id), ["ask", "look", "presenting", "hide", "settings"])
         XCTAssertEqual(slots.first?.id, "ask")
         let safe = screen.insetBy(dx: 8, dy: 8)
         XCTAssertTrue(RingGeometry.fits(slots, in: safe))
         let ask = try XCTUnwrap(slots.first { $0.id == "ask" })
-        XCTAssertEqual(ask.center.y, slots.map(\.center.y).max())
+        let last = try XCTUnwrap(slots.last)
+        XCTAssertGreaterThan(ask.center.y, last.center.y)
 
         let edge = PATPoint(x: 1380, y: 860)
         let flipped = RingGeometry.layout(
@@ -224,7 +226,8 @@ final class PATCoreTests: XCTestCase {
         XCTAssertFalse(unknown.concealPebble)
         XCTAssertTrue(unknown.collapseCards)
         XCTAssertTrue(unknown.badge)
-        XCTAssertEqual(unknown.explanation, "Screen sharing is uncertain")
+        XCTAssertEqual(unknown.explanation, "share detection limited")
+        XCTAssertTrue(unknown.detectionLimited)
 
         let quiet = ScreenShareHeuristic.assess(
             ShareSnapshot(
@@ -241,7 +244,7 @@ final class PATCoreTests: XCTestCase {
     func testShareToolbarIsDetectedWithoutATitle() {
         let toolbar = ScreenShareHeuristic.assess(
             ShareSnapshot(
-                windows: [ShareWindow(bundleID: "us.zoom.xos", title: "", layer: 25)],
+                windows: [ShareWindow(bundleID: "us.zoom.xos", title: "", layer: 3, width: 420, height: 48)],
                 frontmostBundleID: "us.zoom.xos",
                 screenWatcherPresent: false,
                 microphoneInUse: false
@@ -268,6 +271,34 @@ final class PATCoreTests: XCTestCase {
             )
         )
         XCTAssertTrue(capture.concealPebble)
+    }
+
+    func testZoomIdleDoesNotHidePebble() {
+        let idle = ScreenShareHeuristic.assess(
+            ShareSnapshot(
+                windows: [
+                    ShareWindow(bundleID: "us.zoom.xos", title: "Zoom Meeting", layer: 0, width: 960, height: 600),
+                    ShareWindow(bundleID: "us.zoom.xos", title: "", layer: 25, width: 22, height: 22),
+                    ShareWindow(bundleID: "us.zoom.xos", title: "", layer: 101, width: 200, height: 36),
+                ],
+                frontmostBundleID: "us.zoom.xos",
+                screenWatcherPresent: false,
+                microphoneInUse: false
+            )
+        )
+        XCTAssertFalse(idle.concealPebble)
+        XCTAssertFalse(idle.collapseCards)
+    }
+
+    func testEDoesNotApproveOrInstall() {
+        for focused in [false, true] {
+            for armed in [false, true] {
+                XCTAssertEqual(CardKeys.effect(.e, focused: focused, armed: armed), .none)
+            }
+        }
+        XCTAssertEqual(CardKeys.effect(.return, focused: true, armed: false), .none)
+        XCTAssertEqual(CardKeys.effect(.return, focused: true, armed: true), .approve)
+        XCTAssertEqual(CardKeys.effect(.escape, focused: true, armed: false), .dismiss)
     }
 
     func testBrowserSharingUsesTheWatcherOnly() {

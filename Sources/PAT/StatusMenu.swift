@@ -50,6 +50,10 @@ enum StatusMenu {
             hidden.isEnabled = false
             menu.addItem(hidden)
             menu.addItem(item(text("הצג בכל זאת", "Show anyway"), #selector(PetController.showAnyway(_:)), target))
+        } else if model.share.detectionLimited {
+            let limited = NSMenuItem(title: text("זיהוי השיתוף מוגבל", "share detection limited"), action: nil, keyEquivalent: "")
+            limited.isEnabled = false
+            menu.addItem(limited)
         } else if let explanation = model.share.explanation, model.share.badge {
             let badge = NSMenuItem(title: explanation, action: nil, keyEquivalent: "")
             badge.isEnabled = false

@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Writes a Sparkle Ed25519 seed for the release environment secret
-# SPARKLE_EDDSA_PRIVATE_KEY. Prints only the public key (SUPublicEDKey).
-# The release job derives that public key from the secret before it signs.
-# Run this on a Mac. Do not commit the seed file.
+# SPARKLE_EDDSA_PRIVATE_KEY. Prints only the public key.
+# SUPublicEDKey is committed in Support/Info.plist. The release job
+# compares the secret to that key and does not derive a new one into the app.
+# Run this on a Mac only when rotating the key, then commit the new public key.
+# Do not commit the seed file.
 
 set -euo pipefail
 

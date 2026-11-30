@@ -8,12 +8,15 @@ struct ApprovalCardView: View {
     var request: ApprovalRequest
     var note: String?
     var armed: Bool = false
+    var focused: Bool = false
     var progress: Double = 0
     var reduceMotion: Bool = false
+    var detailsHidden: Bool = false
     var onAllow: () -> Void
     var onDeny: () -> Void
     var onClose: () -> Void = {}
     var onFocus: () -> Void = {}
+    var onShowDetails: () -> Void = {}
 
     @Environment(\.colorScheme) private var scheme
 
@@ -27,35 +30,54 @@ struct ApprovalCardView: View {
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
-            if let detail = request.detail, !detail.isEmpty {
+            if !detailsHidden, let detail = request.detail, !detail.isEmpty {
                 Text(detail)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let note, !note.isEmpty {
+            if !detailsHidden, let recipient = request.recipient, !recipient.isEmpty {
+                Text(recipient)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if !detailsHidden, let amount = request.amount, !amount.isEmpty {
+                Text(amount)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if !detailsHidden, let note, !note.isEmpty {
                 Text(note)
                     .font(.caption)
                     .foregroundStyle(Clay.ash(scheme))
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if reduceMotion && !armed {
+            if !detailsHidden, reduceMotion && !armed {
                 Text(hebrew ? "מוכן בעוד שנייה" : "Ready in 1 s")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            HStack(spacing: 8) {
-                Button(hebrew ? "דחה" : "Deny", action: onDeny)
+            if detailsHidden {
+                Button(hebrew ? "הצג פרטים" : "Show details", action: onShowDetails)
                     .buttonStyle(.bordered)
-                Spacer(minLength: 8)
-                ArmedPrimaryButton(
-                    title: hebrew ? "אשר" : "Allow",
-                    armed: armed,
-                    progress: progress,
-                    reduceMotion: reduceMotion,
-                    action: onAllow
-                )
+            } else {
+                HStack(spacing: 8) {
+                    Button(hebrew ? "לא עכשיו" : "Not now", action: onDeny)
+                        .buttonStyle(.bordered)
+                    Button(hebrew ? "ערוך" : "Edit") {}
+                        .buttonStyle(.bordered)
+                        .disabled(true)
+                    Spacer(minLength: 4)
+                    ArmedPrimaryButton(
+                        title: hebrew ? "אשר" : "Approve",
+                        armed: armed,
+                        progress: progress,
+                        reduceMotion: reduceMotion,
+                        action: onAllow
+                    )
+                }
             }
+            CardKeyHints(focused: focused, armed: armed)
         }
         .overlay(alignment: .topTrailing) {
             Button(action: onClose) {
@@ -78,7 +100,8 @@ struct ApprovalCardView: View {
         }
         .overlay {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                .strokeBorder(focused ? Clay.seed(scheme) : Color.primary.opacity(0.08), lineWidth: focused ? 2 : 1)
+                .animation(.easeOut(duration: 0.15), value: focused)
         }
         .shadow(color: .black.opacity(0.16), radius: 16, y: 8)
         .environment(\.layoutDirection, hebrew ? .rightToLeft : .leftToRight)

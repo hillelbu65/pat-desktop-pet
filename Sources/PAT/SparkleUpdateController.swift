@@ -15,7 +15,9 @@ final class SparkleUpdateController: NSObject, SPUUpdaterDelegate {
     private var expectedFileName = ""
     private var pendingVersion = ""
     private var downloadDirectory: URL?
+    private var installationDirectory: URL?
     private var filesBefore: Set<String> = []
+    private var installationBefore: Set<String> = []
     private var downloadedZip: URL?
     private var actualSHA256: String?
     private var requirementMatches: Bool?
@@ -140,9 +142,12 @@ final class SparkleUpdateController: NSObject, SPUUpdaterDelegate {
             expectedFileName = name
         }
         let directory = Self.persistentDownloadDirectory()
+        let installation = Self.installationDirectory()
         downloadDirectory = directory
-        // Sparkle starts writing when this returns, so the "before" list has to be taken now.
+        installationDirectory = installation
+        // Sparkle starts writing when this returns, so the "before" lists have to be taken now.
         filesBefore = Self.paths(in: directory)
+        installationBefore = Self.paths(in: installation)
     }
 
     func updater(_ updater: SPUUpdater, didDownloadUpdate item: SUAppcastItem) {
@@ -174,9 +179,12 @@ final class SparkleUpdateController: NSObject, SPUUpdaterDelegate {
     func updater(_ updater: SPUUpdater, didExtractUpdate item: SUAppcastItem) {
         _ = updater
         _ = item
-        let zip = downloadedZip
+        let before = installationBefore
+        let directory = installationDirectory ?? Self.installationDirectory()
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let app = zip.flatMap(Self.appBundle(near:))
+            let after = Self.paths(in: directory)
+            let created = after.subtracting(before).filter { URL(fileURLWithPath: $0).lastPathComponent == "PAT.app" }
+            let app = created.count == 1 ? URL(fileURLWithPath: created.first!) : nil
             let matches = app.map(Self.requirementMatches) ?? false
             DispatchQueue.main.async {
                 self?.requirementMatches = matches
@@ -238,6 +246,12 @@ final class SparkleUpdateController: NSObject, SPUUpdaterDelegate {
             _ = rejection
             return .dismiss
         }
+    }
+
+    static func installationDirectory() -> URL {
+        persistentDownloadDirectory()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Installation", isDirectory: true)
     }
 
     static func persistentDownloadDirectory() -> URL {

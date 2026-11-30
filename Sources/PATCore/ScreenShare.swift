@@ -5,11 +5,15 @@ public struct ShareWindow: Equatable, Sendable {
     public var title: String
     /// Window level. A share toolbar sits above the normal layer even when its title is hidden.
     public var layer: Int
+    public var width: Double
+    public var height: Double
 
-    public init(bundleID: String?, title: String, layer: Int = 0) {
+    public init(bundleID: String?, title: String, layer: Int = 0, width: Double = 0, height: Double = 0) {
         self.bundleID = bundleID
         self.title = title
         self.layer = layer
+        self.width = width
+        self.height = height
     }
 }
 
@@ -38,12 +42,21 @@ public struct ShareVerdict: Equatable, Sendable {
     public var collapseCards: Bool
     public var badge: Bool
     public var explanation: String?
+    /// The watcher API is missing and nothing else has confirmed a share.
+    public var detectionLimited: Bool
 
-    public init(concealPebble: Bool, collapseCards: Bool, badge: Bool, explanation: String?) {
+    public init(
+        concealPebble: Bool,
+        collapseCards: Bool,
+        badge: Bool,
+        explanation: String?,
+        detectionLimited: Bool = false
+    ) {
         self.concealPebble = concealPebble
         self.collapseCards = collapseCards
         self.badge = badge
         self.explanation = explanation
+        self.detectionLimited = detectionLimited
     }
 }
 
@@ -136,16 +149,29 @@ public enum ScreenShareHeuristic {
     /// A missing watcher is not the same as "nothing is shared". Cards collapse to a badge.
     private static func uncertain(_ verdict: ShareVerdict, watcher: Bool?) -> ShareVerdict {
         guard watcher == nil, !verdict.concealPebble else { return verdict }
+        let onlyUnknown = verdict.explanation == nil && !verdict.badge
         return ShareVerdict(
             concealPebble: false,
             collapseCards: true,
             badge: true,
-            explanation: verdict.explanation ?? "Screen sharing is uncertain"
+            explanation: verdict.explanation ?? "share detection limited",
+            detectionLimited: onlyUnknown
         )
+    }
+
+    /// Menu-bar icons sit on layer 25. Menus and popups sit at 24 or at 100 and above.
+    public static func isMenuOrPopupLayer(_ layer: Int) -> Bool {
+        layer == 24 || layer == 25 || layer >= 100
+    }
+
+    /// A share toolbar is a wide, short strip, not a status icon.
+    public static func isToolbarSized(width: Double, height: Double) -> Bool {
+        width >= 160 && height >= 24 && height <= 90
     }
 
     public static func isShareOrRecordingWindow(_ window: ShareWindow) -> Bool {
         if window.bundleID == captureUIBundleID { return true }
+        if isMenuOrPopupLayer(window.layer) { return false }
         let title = window.title.lowercased()
         let shareMarks = [
             "zoom share",
@@ -158,8 +184,9 @@ public enum ScreenShareHeuristic {
         if shareMarks.contains(where: { title.contains($0) }) { return true }
         guard let id = window.bundleID else { return false }
         let known = meetingBundleIDs.contains(id) || recorderBundleIDs.contains(id)
-        // Without Screen Recording permission the title is empty. The toolbar still sits on a higher layer.
-        if known && window.layer != 0 { return true }
+        if known && window.layer != 0 && isToolbarSized(width: window.width, height: window.height) {
+            return true
+        }
         guard recorderBundleIDs.contains(id) else { return false }
         return title.contains("recording") || title.contains("broadcast")
     }
@@ -213,5 +240,12 @@ public struct PrivacyGate: Equatable, Sendable {
     public var cardsCollapsed: Bool {
         if presenting || fullscreen { return true }
         return verdict.concealPebble || verdict.collapseCards
+    }
+
+    /// A confirmed share, a meeting signal, fullscreen, or Presenting. The card stays shut.
+    public var knownShareLocksCards: Bool {
+        if presenting || fullscreen { return true }
+        if verdict.concealPebble { return true }
+        return verdict.collapseCards && !verdict.detectionLimited
     }
 }

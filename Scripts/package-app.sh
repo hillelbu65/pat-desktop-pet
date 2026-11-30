@@ -79,16 +79,41 @@ if ! otool -L "$APP/Contents/MacOS/PAT" | grep -q "@rpath/Sparkle.framework"; th
   exit 1
 fi
 
-# A self-signed certificate has no Apple timestamp. Hardened Runtime is still on.
+# A self-signed certificate has no Apple timestamp. Hardened Runtime stays on.
+# The only exception is library validation, so the self-signed app can load Sparkle.
 # Sign inside out. Do not use --deep.
+cert_args=()
+if [[ -n "${PAT_KEYCHAIN_PATH:-}" ]]; then
+  cert_args=(-Z "$PAT_KEYCHAIN_PATH")
+fi
+LEAF="$(security find-certificate -c "$IDENTITY" "${cert_args[@]}" | awk -F': ' '/SHA-1 hash/ {print $2; exit}' | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+if [[ -z "$LEAF" ]]; then
+  echo "Could not read the SHA-1 of $IDENTITY." >&2
+  exit 1
+fi
 sign_args=(--force --options runtime --timestamp=none --sign "$IDENTITY")
 if [[ -n "${PAT_KEYCHAIN_PATH:-}" ]]; then
   sign_args+=(--keychain "$PAT_KEYCHAIN_PATH")
 fi
-FW="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
-sign_nested() {
-  codesign "${sign_args[@]}" "$1"
+identifier_of() {
+  codesign -dv "$1" 2>&1 | awk -F= '/^Identifier=/ {print $2; exit}'
 }
+sign_nested() {
+  local target="$1"
+  local ident preserve=()
+  ident="$(identifier_of "$target")"
+  if [[ -z "$ident" ]]; then
+    echo "No identifier on $target" >&2
+    exit 1
+  fi
+  if [[ "$target" == *Downloader.xpc ]]; then
+    preserve+=(--preserve-metadata=entitlements)
+  fi
+  codesign "${sign_args[@]}" "${preserve[@]}" \
+    -r="designated => identifier \"$ident\" and certificate leaf = H\"$LEAF\"" \
+    "$target"
+}
+FW="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
 if [[ -d "$FW/XPCServices" ]]; then
   for xpc in "$FW/XPCServices/"*.xpc; do
     [[ -d "$xpc" ]] || continue
@@ -110,8 +135,14 @@ if [[ -d "$FW/Updater.app" ]]; then
   sign_nested "$FW/Updater.app"
 fi
 sign_nested "$APP/Contents/Frameworks/Sparkle.framework"
-codesign "${sign_args[@]}" --identifier "com.hilleldror.pat" "$APP"
+codesign "${sign_args[@]}" \
+  --identifier "com.hilleldror.pat" \
+  --entitlements "$ROOT/Support/PAT.entitlements" \
+  -r="designated => identifier \"com.hilleldror.pat\" and certificate leaf = H\"$LEAF\"" \
+  "$APP"
 codesign --verify --strict --verbose=2 "$APP"
+echo "PAT_LEAF_SHA1=$LEAF" >> "${GITHUB_ENV:-/dev/null}" || true
+export PAT_LEAF_SHA1="$LEAF"
 echo "Signed dist/PAT.app with: $IDENTITY"
 if lipo -archs "$APP/Contents/MacOS/PAT" >/dev/null 2>&1; then
   echo "Architectures: $(lipo -archs "$APP/Contents/MacOS/PAT")"

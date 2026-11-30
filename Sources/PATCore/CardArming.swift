@@ -6,6 +6,32 @@ public enum CardControl: Equatable, Sendable {
     case primary
 }
 
+public enum CardKey: Equatable, Sendable {
+    case escape
+    case `return`
+    case e
+}
+
+public enum CardKeyEffect: Equatable, Sendable {
+    case none
+    case dismiss
+    case approve
+}
+
+public enum CardKeys {
+    /// A future Edit action must never approve without returning to the card and its 1 s arming.
+    public static func effect(_ key: CardKey, focused: Bool, armed: Bool) -> CardKeyEffect {
+        switch key {
+        case .e:
+            return .none
+        case .escape:
+            return focused ? .dismiss : .none
+        case .return:
+            return (focused && armed) ? .approve : .none
+        }
+    }
+}
+
 /// One clock for the approval card and the update card.
 /// Close works before focus. Escape works once the card is focused.
 /// The primary control waits until the card has been both visible and focused for a second,

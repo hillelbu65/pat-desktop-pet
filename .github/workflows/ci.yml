@@ -49,3 +49,15 @@ jobs:
 
       - name: Build a release binary
         run: swift build -c release --product PAT
+
+      - name: Check the runtime entitlement
+        run: |
+          set -euo pipefail
+          grep -q 'com.apple.security.cs.disable-library-validation' Support/PAT.entitlements
+          if grep -E 'allow-dyld-environment-variables|allow-unsigned-executable-memory' Support/PAT.entitlements; then
+            echo "PAT.entitlements has an exception other than library validation."
+            exit 1
+          fi
+
+      - name: Launch PAT and confirm Sparkle loads
+        run: ./Scripts/ci-smoke.sh

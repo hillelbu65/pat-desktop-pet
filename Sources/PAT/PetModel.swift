@@ -29,6 +29,8 @@ final class PetModel: ObservableObject {
     @Published var ringShowsLabels = true
     @Published var ringCue = false
     @Published var cardArming = CardArming()
+    @Published var limitedCardOpen = false
+    @Published var detailsRevealed = false
     @Published var isDragging = false
     @Published var dragLook = CGSize.zero
     @Published var askOpen = false
@@ -50,8 +52,21 @@ final class PetModel: ObservableObject {
 
     var updatePending: Bool { updateOffer != nil }
 
+    var knownShareLocksCards: Bool { gate.knownShareLocksCards }
+
+    var detectionLimited: Bool {
+        share.detectionLimited && !knownShareLocksCards
+    }
+
     var showsApprovalCard: Bool {
-        state == .needsApproval && approval != nil && !cardsCollapsed && !isDragging && !ringOpen
+        guard state == .needsApproval, approval != nil, !isDragging, !ringOpen else { return false }
+        if gate.knownShareLocksCards { return false }
+        if cardsCollapsed { return limitedCardOpen && detectionLimited }
+        return true
+    }
+
+    var showsLimitedBadge: Bool {
+        detectionLimited && approval != nil && state == .needsApproval && !limitedCardOpen && !isDragging
     }
 
     var showsUpdateCard: Bool {

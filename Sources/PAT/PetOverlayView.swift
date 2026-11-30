@@ -35,8 +35,10 @@ struct PetChromeView: View {
     var onAskSubmit: () -> Void
     var onFocusCard: () -> Void
     var onCloseCard: () -> Void
+    var onOpenLimited: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
 
     private var hebrew: Bool {
         Locale.preferredLanguages.first?.hasPrefix("he") == true
@@ -50,12 +52,15 @@ struct PetChromeView: View {
                     request: approval,
                     note: model.approvalNote,
                     armed: model.cardArming.armed,
+                    focused: model.cardArming.focused,
                     progress: model.cardArming.progress(now: Date()),
                     reduceMotion: reduceMotion,
+                    detailsHidden: model.detectionLimited && !model.detailsRevealed,
                     onAllow: onAllow,
                     onDeny: onDeny,
                     onClose: onCloseCard,
-                    onFocus: onFocusCard
+                    onFocus: onFocusCard,
+                    onShowDetails: { model.detailsRevealed = true }
                 )
                 .frame(width: PetLayout.card.width, height: PetLayout.card.height)
                 .padding(.bottom, PetLayout.margin + PetLayout.pebble.height + PetLayout.gap)
@@ -64,6 +69,7 @@ struct PetChromeView: View {
                 UpdateCardView(
                     offer: offer,
                     armed: model.cardArming.armed,
+                    focused: model.cardArming.focused,
                     progress: model.cardArming.progress(now: Date()),
                     reduceMotion: reduceMotion,
                     onInstall: onInstall,
@@ -83,6 +89,16 @@ struct PetChromeView: View {
                 bubble(updated)
                     .padding(.bottom, PetLayout.margin + PetLayout.pebble.height + 8)
             }
+            if model.showsLimitedBadge {
+                Button(action: onOpenLimited) {
+                    Circle()
+                        .fill(Clay.lilac(scheme))
+                        .frame(width: 16, height: 16)
+                }
+                .buttonStyle(.plain)
+                .padding(.bottom, PetLayout.margin + PetLayout.pebble.height - 8)
+                .accessibilityLabel(Text(hebrew ? "כרטיס מכווץ" : "Collapsed card"))
+            }
             if model.askOpen {
                 askField
                     .padding(.bottom, PetLayout.margin + PetLayout.pebble.height + 8)
@@ -99,19 +115,25 @@ struct PetChromeView: View {
         GeometryReader { proxy in
             let height = proxy.size.height
             ZStack {
+                let pebble = PetLayout.pebbleFrame(
+                    window: CGSize(width: proxy.size.width, height: height),
+                    ring: true
+                )
+                let home = CGPoint(x: pebble.midX, y: height - pebble.midY)
                 ForEach(Array(model.ringButtons.enumerated()), id: \.element.id) { index, button in
-                    ringButton(button, index: index)
-                        .position(x: button.center.x, y: height - button.center.y)
+                    ringButton(button, index: index, height: height, home: home)
                 }
             }
         }
         .allowsHitTesting(model.ringOpen)
     }
 
-    private func ringButton(_ button: RingButtonModel, index: Int) -> some View {
-        RingButton(button: button, showsLabel: model.ringShowsLabels, selected: model.ringSelection == index) {
+    private func ringButton(_ button: RingButtonModel, index: Int, height: CGFloat, home: CGPoint) -> some View {
+        let landed = CGPoint(x: button.center.x, y: height - button.center.y)
+        return RingButton(button: button, showsLabel: model.ringShowsLabels, selected: model.ringSelection == index) {
             onRing(button.id)
         }
+        .position(model.ringOpen ? landed : home)
         .scaleEffect(reduceMotion ? 1 : (model.ringOpen ? 1 : 0.6))
         .opacity(model.ringOpen ? 1 : 0)
         .animation(
@@ -198,6 +220,30 @@ private struct RingButton: View {
     }
 }
 
+struct CardKeyHints: View {
+    var focused: Bool
+    var armed: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            keycap("esc")
+            if armed { keycap("↩") }
+        }
+        .opacity(focused ? 1 : 0)
+        .animation(.easeOut(duration: 0.2), value: focused)
+        .animation(.easeOut(duration: 0.2), value: armed)
+        .accessibilityHidden(!focused)
+    }
+
+    private func keycap(_ label: String) -> some View {
+        Text(label)
+            .font(.system(size: 10, weight: .semibold, design: .rounded))
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+    }
+}
+
 struct ArmedPrimaryButton: View {
     var title: String
     var armed: Bool
@@ -230,6 +276,7 @@ struct ArmedPrimaryButton: View {
 struct UpdateCardView: View {
     var offer: UpdateOffer
     var armed: Bool
+    var focused: Bool
     var progress: Double
     var reduceMotion: Bool
     var onInstall: () -> Void
@@ -262,6 +309,7 @@ struct UpdateCardView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            CardKeyHints(focused: focused, armed: armed)
             HStack(spacing: 8) {
                 Button(hebrew ? "אחר כך" : "Later", action: onLater)
                     .buttonStyle(.bordered)
@@ -298,7 +346,8 @@ struct UpdateCardView: View {
         }
         .overlay {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                .strokeBorder(focused ? Clay.seed(scheme) : Color.primary.opacity(0.08), lineWidth: focused ? 2 : 1)
+                .animation(.easeOut(duration: 0.15), value: focused)
         }
         .shadow(color: .black.opacity(0.16), radius: 16, y: 8)
         .accessibilityElement(children: .contain)
