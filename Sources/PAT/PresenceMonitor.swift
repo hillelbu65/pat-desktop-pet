@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import CoreGraphics
+import PATCore
 
 /// Polls a couple of public signals. This is a hint, not a promise:
 /// the Presenting item in the menu is the switch that always hides Pebble.
@@ -57,10 +58,10 @@ enum DisplayCaptureProbe {
         return false
     }
 
-    /// The old display-capture flag. Modern share tools often skip it,
-    /// which is why the bundle list and the Presenting switch exist too.
+    /// Current macOS marks the old display-capture call unavailable.
+    /// The bundle list and the Presenting switch are the signals we can use.
     private static func legacyCaptured(_ display: CGDirectDisplayID) -> Bool {
-        if CGDisplayIsCaptured(display) { return true }
+        _ = display
         return false
     }
 }
@@ -69,23 +70,30 @@ enum FullscreenProbe {
     static func frontmostIsFullscreen() -> Bool {
         guard let front = NSWorkspace.shared.frontmostApplication else { return false }
         if front.bundleIdentifier == Bundle.main.bundleIdentifier { return false }
-        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as NSArray? else {
+        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return false
         }
         let pid = front.processIdentifier
-        for case let window as NSDictionary in windows {
-            let owner = (window[kCGWindowOwnerPID] as? NSNumber)?.int32Value ?? -1
+        for window in windows {
+            let owner = Int32(number(window[kCGWindowOwnerPID as String]))
             guard owner == pid else { continue }
-            let layer = (window[kCGWindowLayer] as? NSNumber)?.intValue ?? 0
+            let layer = Int(number(window[kCGWindowLayer as String]))
             guard layer == 0 else { continue }
-            guard let bounds = window[kCGWindowBounds] as? NSDictionary else { continue }
-            let width = (bounds["Width"] as? NSNumber)?.doubleValue ?? 0
-            let height = (bounds["Height"] as? NSNumber)?.doubleValue ?? 0
+            guard let bounds = window[kCGWindowBounds as String] as? [String: Any] else { continue }
+            let width = number(bounds["Width"])
+            let height = number(bounds["Height"])
             for screen in NSScreen.screens where width >= screen.frame.width - 8 && height >= screen.frame.height - 8 {
                 return true
             }
         }
         return false
+    }
+
+    private static func number(_ value: Any?) -> Double {
+        if let number = value as? NSNumber { return number.doubleValue }
+        if let double = value as? Double { return double }
+        if let int = value as? Int { return Double(int) }
+        return 0
     }
 }
 #endif

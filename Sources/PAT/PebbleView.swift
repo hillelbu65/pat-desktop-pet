@@ -1,5 +1,7 @@
 #if os(macOS)
 import AppKit
+import Darwin
+import PATCore
 import SwiftUI
 
 enum Clay {
@@ -117,10 +119,11 @@ struct PebbleView: View {
     private func scale(at date: Date) -> (x: CGFloat, y: CGFloat) {
         let base = restingScale
         guard needsClock, state == .idle || state == .sleep else { return base }
-        let period = state == .sleep ? 6.0 : 4.0
-        let amount = state == .sleep ? 0.012 : 0.02
-        let wave = sin(date.timeIntervalSinceReferenceDate / period * 2 * Double.pi)
-        let breath = CGFloat(1 + amount * wave)
+        let period: Double = state == .sleep ? 6.0 : 4.0
+        let amount: Double = state == .sleep ? 0.012 : 0.02
+        let seconds = date.timeIntervalSinceReferenceDate
+        let wave = Darwin.sin((seconds / period) * (2.0 * Double.pi))
+        let breath = CGFloat(1.0 + (amount * wave))
         return (base.x / breath.squareRoot(), base.y * breath)
     }
 
@@ -272,8 +275,10 @@ struct PebbleView: View {
     private func seedOffset(at date: Date) -> CGSize {
         switch state {
         case .thinking:
-            let angle = date.timeIntervalSinceReferenceDate * (2 * Double.pi / 1.6)
-            return CGSize(width: cos(angle) * 34, height: sin(angle) * 12 - 48)
+            let angle = date.timeIntervalSinceReferenceDate * (2.0 * Double.pi / 1.6)
+            let x = Darwin.cos(angle) * 34.0
+            let y = Darwin.sin(angle) * 12.0 - 48.0
+            return CGSize(width: x, height: y)
         case .needsApproval:
             return CGSize(width: 8, height: -52)
         default:

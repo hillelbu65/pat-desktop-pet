@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import PATCore
 
 enum StatusMenu {
     static func rebuild(

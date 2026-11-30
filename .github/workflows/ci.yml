@@ -1,0 +1,41 @@
+name: CI
+
+# Pull requests and pushes to main build and test only.
+# This job is unsigned on purpose. It does not read signing secrets.
+# Do not switch this to pull_request_target: that event can expose secrets to a fork.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: Build and test (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Show the Swift toolchain
+        run: |
+          xcode-select -p
+          swift --version
+
+      - name: Build
+        run: swift build --product PAT
+
+      - name: Test
+        run: swift test
+
+      - name: Build a release binary
+        run: swift build -c release --product PAT

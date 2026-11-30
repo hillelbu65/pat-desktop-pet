@@ -1,0 +1,133 @@
+name: Release
+
+# Tags v* and a manual run only. Secrets stay on the protected "release"
+# environment, which waits for the owner's approval before this job starts.
+# Do not add pull_request or pull_request_target. A fork pull request must
+# not be able to read the signing certificate.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag that already exists, such as v0.1.0. Cut it with: git tag v0.1.0 && git push origin v0.1.0"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  macos:
+    name: Sign and publish (macOS)
+    runs-on: macos-latest
+    environment: release
+    timeout-minutes: 60
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+
+      - name: Resolve the release tag
+        id: tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="${INPUT_TAG}"
+          fi
+          if [[ ! "$TAG" =~ ^v[0-9] ]]; then
+            echo "::error::Publish a tag that starts with v and a number, such as v0.1.0."
+            exit 1
+          fi
+          echo "name=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Import the PAT Development certificate
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: ./Scripts/ci-import-cert.sh
+
+      - name: Build a universal release binary
+        id: binary
+        run: |
+          set -euo pipefail
+          BIN="$(./Scripts/build-universal.sh)"
+          echo "path=$BIN" >> "$GITHUB_OUTPUT"
+          lipo -info "$BIN"
+
+      - name: Test
+        run: swift test
+
+      - name: Package the app
+        env:
+          PAT_BINARY: ${{ steps.binary.outputs.path }}
+          PAT_SIGN_IDENTITY: PAT Development
+        run: ./Scripts/package-app.sh
+
+      - name: Create the disk image and zip
+        run: |
+          set -euo pipefail
+          test -d dist/PAT.app
+          STAGE="${RUNNER_TEMP}/pat-dmg-stage"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE"
+          cp -R dist/PAT.app "$STAGE/PAT.app"
+          ln -s /Applications "$STAGE/Applications"
+          rm -f dist/PAT.dmg dist/PAT.zip dist/PAT.dmg.sha256 dist/PAT.zip.sha256
+          hdiutil create -volname "PAT" -srcfolder "$STAGE" -ov -format UDZO dist/PAT.dmg
+          ditto -c -k --keepParent dist/PAT.app dist/PAT.zip
+          (
+            cd dist
+            shasum -a 256 PAT.dmg > PAT.dmg.sha256
+            shasum -a 256 PAT.zip > PAT.zip.sha256
+          )
+          ls -lh dist/PAT.dmg dist/PAT.zip dist/PAT.dmg.sha256 dist/PAT.zip.sha256
+
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.tag.outputs.name }}
+        run: |
+          set -euo pipefail
+          notes="${RUNNER_TEMP}/release-notes.md"
+          {
+            echo 'להתקנה: פתחו Terminal והדביקו את השורה הזו'
+            echo
+            echo '```'
+            echo 'curl -fsSL https://raw.githubusercontent.com/hillelbu65/pat-desktop-pet/main/Scripts/install.sh | bash'
+            echo '```'
+            echo
+            echo 'או הורידו את PAT.dmg, גררו את PAT אל Applications, ובפתיחה הראשונה בחרו Open Anyway ב-System Settings → Privacy & Security.'
+            echo
+            echo '```'
+            cat dist/PAT.dmg.sha256
+            cat dist/PAT.zip.sha256
+            echo '```'
+          } > "$notes"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/PAT.dmg dist/PAT.zip dist/PAT.dmg.sha256 dist/PAT.zip.sha256 --clobber
+            gh release edit "$TAG" --notes-file "$notes"
+          else
+            gh release create "$TAG" dist/PAT.dmg dist/PAT.zip dist/PAT.dmg.sha256 dist/PAT.zip.sha256 \
+              --title "PAT $TAG" \
+              --notes-file "$notes"
+          fi
+
+      - name: Remove the temporary keychain
+        if: always()
+        run: |
+          set +x
+          set -euo pipefail
+          security delete-keychain "${RUNNER_TEMP}/pat-signing.keychain-db" >/dev/null 2>&1 || true
+          rm -f "${RUNNER_TEMP}/pat-cert.p12"
