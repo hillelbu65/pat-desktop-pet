@@ -1,4 +1,5 @@
 #if os(macOS)
+import PATCore
 import SwiftUI
 
 /// A small card for one action that needs a person. Clicks only:

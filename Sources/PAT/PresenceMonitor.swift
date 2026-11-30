@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import CoreGraphics
+import PATCore
 
 /// Polls a couple of public signals. This is a hint, not a promise:
 /// the Presenting item in the menu is the switch that always hides Pebble.
@@ -57,11 +58,11 @@ enum DisplayCaptureProbe {
         return false
     }
 
-    /// The old display-capture flag. Modern share tools often skip it,
-    /// which is why the bundle list and the Presenting switch exist too.
-    /// `boolean_t` comes into Swift as an integer.
+    /// Current macOS marks the old display-capture call unavailable.
+    /// The bundle list and the Presenting switch are the signals we can use.
     private static func legacyCaptured(_ display: CGDirectDisplayID) -> Bool {
-        CGDisplayIsCaptured(display) != 0
+        _ = display
+        return false
     }
 }
 

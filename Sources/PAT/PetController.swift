@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import PATCore
 
 final class PetController: NSObject, NSMenuDelegate {
     let model = PetModel()
@@ -26,8 +27,8 @@ final class PetController: NSObject, NSMenuDelegate {
         let hosting = ClearHostingView(
             rootView: PetOverlayView(
                 model: model,
-                onAllow: { [weak self] in self?.decide(.allowed) },
-                onDeny: { [weak self] in self?.decide(.denied) },
+                onAllow: { [weak self] in self?.decide(ApprovalDecision.allowed) },
+                onDeny: { [weak self] in self?.decide(ApprovalDecision.denied) },
                 onDragChanged: { [weak self] translation in self?.dragChanged(translation) },
                 onDragEnded: { [weak self] in self?.dragEnded() },
                 onSliverClick: { [weak self] in self?.showFromSliver() }
@@ -35,7 +36,7 @@ final class PetController: NSObject, NSMenuDelegate {
         )
         hosting.wantsLayer = true
         hosting.layer?.backgroundColor = NSColor.clear.cgColor
-        hosting.autoresizingMask = [.width, .height]
+        hosting.autoresizingMask = NSView.AutoresizingMask([.width, .height])
         panel.contentView = hosting
         self.panel = panel
         self.hosting = hosting

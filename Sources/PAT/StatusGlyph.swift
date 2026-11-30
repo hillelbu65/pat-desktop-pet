@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import PATCore
 
 enum StatusGlyph {
     static func image(for state: PebbleState, capturing: Bool) -> NSImage {

@@ -1,6 +1,7 @@
 #if os(macOS)
 import Combine
 import Foundation
+import PATCore
 
 final class PetModel: ObservableObject {
     @Published var state: PebbleState = .idle

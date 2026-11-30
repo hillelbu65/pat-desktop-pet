@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import PATCore
 import SwiftUI
 
 struct PetOverlayView: View {
@@ -13,7 +14,7 @@ struct PetOverlayView: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             Color.clear
-            if model.state == .hidden && !model.isConcealed {
+            if model.state == PebbleState.hidden && !model.isConcealed {
                 PebbleSliverView(isCapturing: model.isCapturing)
                     .contentShape(Rectangle())
                     .onTapGesture(perform: onSliverClick)
