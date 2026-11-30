@@ -57,6 +57,7 @@ fi
 make_cert() {
   local cn="$1"
   local stem="$2"
+  local ou="$3"
   cat > "$WORK/${stem}.cfg" <<EOF
 [ req ]
 distinguished_name = req_distinguished_name
@@ -64,6 +65,7 @@ x509_extensions = v3_codesign
 prompt = no
 [ req_distinguished_name ]
 CN = ${cn}
+OU = ${ou}
 [ v3_codesign ]
 basicConstraints = critical,CA:FALSE
 keyUsage = critical,digitalSignature
@@ -95,9 +97,9 @@ EOF
 security create-keychain -p "$PASSWORD" "$KEYCHAIN" >/dev/null
 security set-keychain-settings -lut 3600 "$KEYCHAIN" >/dev/null
 security unlock-keychain -p "$PASSWORD" "$KEYCHAIN" >/dev/null
-make_cert "$IDENTITY" "ci-smoke"
+make_cert "$IDENTITY" "ci-smoke" "PATSMOKE01"
 OTHER="PAT CI Other"
-make_cert "$OTHER" "ci-other"
+make_cert "$OTHER" "ci-other" "PATSMOKE02"
 security set-key-partition-list \
   -S apple-tool:,apple:,codesign: \
   -s \
@@ -193,6 +195,9 @@ resign_sparkle_as_other() {
       sign_other "$xpc"
     done
   fi
+  if [[ -f "$fw/Sparkle" ]]; then
+    sign_other "$fw/Sparkle"
+  fi
   if [[ -f "$fw/Autoupdate" ]]; then
     sign_other "$fw/Autoupdate"
   fi
@@ -223,10 +228,24 @@ sparkle_mapped() {
   lsof -p "$pid" -Fn | grep -qxF "n${sparkle}"
 }
 
+team_of() {
+  codesign -dv "$1" 2>&1 | awk -F= '/^TeamIdentifier=/ {print $2; exit}'
+}
+
 NEG="$WORK/PAT-other-sparkle.app"
 cp -R "$ROOT/dist/PAT.app" "$NEG"
 resign_sparkle_as_other "$NEG"
 sign_app "$NEG"
+pat_team="$(team_of "$NEG/Contents/MacOS/PAT")"
+sparkle_bin="$NEG/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle"
+sparkle_team="$(team_of "$sparkle_bin")"
+echo "Negative control Team IDs: PAT=${pat_team:-missing} Sparkle=${sparkle_team:-missing}"
+if [[ -z "$pat_team" || "$pat_team" == "not set" || -z "$sparkle_team" || "$sparkle_team" == "not set" || "$pat_team" == "$sparkle_team" ]]; then
+  echo "The negative control needs two different Team IDs." >&2
+  codesign -dv "$NEG/Contents/MacOS/PAT" >&2 || true
+  codesign -dv "$sparkle_bin" >&2 || true
+  exit 1
+fi
 NEG_LOG="/tmp/pat-negative-smoke.log"
 : >"$NEG_LOG"
 "$NEG/Contents/MacOS/PAT" >"$NEG_LOG" 2>&1 &
