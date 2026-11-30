@@ -14,6 +14,9 @@ let package = Package(
             name: "CSQLite",
             path: "Sources/CSQLite",
             publicHeadersPath: "include",
+            cSettings: [
+                .define("NDEBUG"),
+            ],
             linkerSettings: [
                 .linkedLibrary("crypto", .when(platforms: [.linux])),
                 .linkedLibrary("commonCrypto", .when(platforms: [.macOS])),
