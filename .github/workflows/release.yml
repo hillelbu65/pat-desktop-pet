@@ -62,7 +62,7 @@ jobs:
         id: binary
         run: |
           set -euo pipefail
-          BIN="$(./Scripts/build-universal.sh)"
+          BIN="$(./Scripts/build-universal.sh | tail -n 1)"
           echo "path=$BIN" >> "$GITHUB_OUTPUT"
           lipo -info "$BIN"
 

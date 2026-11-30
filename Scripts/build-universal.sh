@@ -7,8 +7,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 echo "Building PAT for arm64 and x86_64." >&2
-swift build -c release --product PAT --arch arm64 --arch x86_64
-BIN="$(swift build -c release --product PAT --arch arm64 --arch x86_64 --show-bin-path)/PAT"
+swift build -c release --product PAT --arch arm64 --arch x86_64 >&2
+BIN="$(swift build -c release --product PAT --arch arm64 --arch x86_64 --show-bin-path 2>/dev/null | tail -n 1)/PAT"
 
 if [[ ! -f "$BIN" ]]; then
   echo "The release build did not produce $BIN." >&2
@@ -24,10 +24,10 @@ needs_both() {
 
 if ! needs_both "$ARCHS"; then
   echo "Joining separate arm64 and x86_64 builds with lipo." >&2
-  swift build -c release --product PAT --arch arm64
-  swift build -c release --product PAT --arch x86_64
-  ARM="$(swift build -c release --product PAT --arch arm64 --show-bin-path)/PAT"
-  X64="$(swift build -c release --product PAT --arch x86_64 --show-bin-path)/PAT"
+  swift build -c release --product PAT --arch arm64 >&2
+  swift build -c release --product PAT --arch x86_64 >&2
+  ARM="$(swift build -c release --product PAT --arch arm64 --show-bin-path 2>/dev/null | tail -n 1)/PAT"
+  X64="$(swift build -c release --product PAT --arch x86_64 --show-bin-path 2>/dev/null | tail -n 1)/PAT"
   mkdir -p "$ROOT/dist"
   BIN="$ROOT/dist/PAT"
   lipo -create "$ARM" "$X64" -output "$BIN"
