@@ -171,8 +171,9 @@ if ! codesign -d --verbose=4 "$ROOT/dist/PAT.app" 2>&1 | grep -F 'runtime' >/dev
   exit 1
 fi
 
-# Library validation is on. Sparkle signed by a second certificate must be
-# rejected, and the dyld or crash text has to name that signature mismatch.
+# Not the release build. The release build uses only --options runtime, and
+# install.sh fetches the zip with curl, which does not quarantine it.
+# This check proves only: with quarantine and the library flag (--options runtime,library), dyld rejects a different signature.
 resign_sparkle_as_other() {
   local app="$1"
   local fw="$app/Contents/Frameworks/Sparkle.framework/Versions/B"
@@ -233,62 +234,50 @@ team_of() {
   codesign -dv "$1" 2>&1 | awk -F= '/^TeamIdentifier=/ {print $2; exit}'
 }
 
-NEG="$WORK/PAT-other-sparkle.app"
-cp -R "$ROOT/dist/PAT.app" "$NEG"
-resign_sparkle_as_other "$NEG"
-# runtime,library forces the library-validation bit. A self-signed certificate
-# has no Team ID in the signature, and an unquarantined launch does not reject
-# a second certificate. Quarantine is what makes dyld apply that check.
-sign_app "$NEG" "runtime,library"
-sparkle_bin="$NEG/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle"
-pat_team="$(team_of "$NEG/Contents/MacOS/PAT")"
+# with quarantine and the library flag (--options runtime,library), dyld rejects a different signature.
+QUARANTINE_LIBRARY="$WORK/PAT-quarantine-library.app"
+cp -R "$ROOT/dist/PAT.app" "$QUARANTINE_LIBRARY"
+resign_sparkle_as_other "$QUARANTINE_LIBRARY"
+sign_app "$QUARANTINE_LIBRARY" "runtime,library"
+sparkle_bin="$QUARANTINE_LIBRARY/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle"
+pat_team="$(team_of "$QUARANTINE_LIBRARY/Contents/MacOS/PAT")"
 sparkle_team="$(team_of "$sparkle_bin")"
-echo "Negative control Team IDs: PAT=${pat_team:-missing} Sparkle=${sparkle_team:-missing}"
+echo "Quarantine library-flag Team IDs: PAT=${pat_team:-missing} Sparkle=${sparkle_team:-missing}"
 if ! codesign -dvv "$sparkle_bin" 2>&1 | grep -F "PAT CI Other" >/dev/null; then
   echo "Sparkle was not signed by the second certificate." >&2
   codesign -dvv "$sparkle_bin" >&2 || true
   exit 1
 fi
 quarantine="0083;$(date +%s);CI;00000000-0000-0000-0000-000000000000"
-xattr -w com.apple.quarantine "$quarantine" "$NEG"
-xattr -w com.apple.quarantine "$quarantine" "$NEG/Contents/MacOS/PAT"
+xattr -w com.apple.quarantine "$quarantine" "$QUARANTINE_LIBRARY"
+xattr -w com.apple.quarantine "$quarantine" "$QUARANTINE_LIBRARY/Contents/MacOS/PAT"
 xattr -w com.apple.quarantine "$quarantine" "$sparkle_bin"
-NEG_LOG="/tmp/pat-negative-smoke.log"
-: >"$NEG_LOG"
-"$NEG/Contents/MacOS/PAT" >"$NEG_LOG" 2>&1 &
+QUARANTINE_LOG="/tmp/pat-quarantine-library.log"
+: >"$QUARANTINE_LOG"
+"$QUARANTINE_LIBRARY/Contents/MacOS/PAT" >"$QUARANTINE_LOG" 2>&1 &
 NEG_PID=$!
 sleep 5
-if sparkle_mapped "$NEG" "$NEG_PID"; then
-  echo "Sparkle stayed loaded after it was signed by a second certificate." >&2
-  cat "$NEG_LOG" >&2 || true
+if sparkle_mapped "$QUARANTINE_LIBRARY" "$NEG_PID"; then
+  echo "Sparkle stayed loaded. This does not match: with quarantine and the library flag (--options runtime,library), dyld rejects a different signature." >&2
+  cat "$QUARANTINE_LOG" >&2 || true
   exit 1
 fi
 kill "$NEG_PID" >/dev/null 2>&1 || true
 wait "$NEG_PID" >/dev/null 2>&1 || true
 NEG_PID=""
-evidence="$(cat "$NEG_LOG" 2>/dev/null || true)"
-report_dir="$HOME/Library/Logs/DiagnosticReports"
-if [[ -d "$report_dir" ]]; then
-  recent="$(find "$report_dir" -name 'PAT*' -type f -mmin -2 2>/dev/null || true)"
-  if [[ -n "$recent" ]]; then
-    while IFS= read -r report; do
-      [[ -n "$report" ]] || continue
-      evidence="${evidence}"$'\n'"$(cat "$report" 2>/dev/null || true)"
-    done <<<"$recent"
+sparkle_in_bundle="Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle"
+matched=""
+while IFS= read -r line; do
+  if printf '%s\n' "$line" | grep -F "$sparkle_in_bundle" >/dev/null \
+    && printf '%s\n' "$line" | grep -Ei 'code signature|code-signature|Team ID|team identifier|not valid for use in process' >/dev/null; then
+    matched="$line"
+    break
   fi
-fi
-if ! printf '%s\n' "$evidence" | grep -q 'Sparkle'; then
-  extra="$(log show --last 2m --style compact --predicate 'eventMessage CONTAINS "Sparkle"' 2>/dev/null || true)"
-  evidence="${evidence}"$'\n'"${extra}"
-fi
-if ! printf '%s\n' "$evidence" | grep -q 'Sparkle'; then
-  echo "The launch failed, but the output never mentioned Sparkle." >&2
-  printf '%s\n' "$evidence" >&2
+done <"$QUARANTINE_LOG"
+if [[ -z "$matched" ]]; then
+  echo "No single log line named $sparkle_in_bundle together with the rejection reason." >&2
+  cat "$QUARANTINE_LOG" >&2 || true
   exit 1
 fi
-if ! printf '%s\n' "$evidence" | grep -Ei 'code signature|code-signature|Team ID|team identifier' >/dev/null; then
-  echo "The launch failed, but not from a code-signature or Team ID mismatch on Sparkle." >&2
-  printf '%s\n' "$evidence" >&2
-  exit 1
-fi
-echo "Library validation rejected the differently signed Sparkle."
+echo "with quarantine and the library flag (--options runtime,library), dyld rejects a different signature."
+echo "$matched"
