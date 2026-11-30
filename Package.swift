@@ -19,7 +19,6 @@ let package = Package(
             ],
             linkerSettings: [
                 .linkedLibrary("crypto", .when(platforms: [.linux])),
-                .linkedLibrary("commonCrypto", .when(platforms: [.macOS])),
                 .linkedFramework("Security", .when(platforms: [.macOS])),
             ]
         ),
