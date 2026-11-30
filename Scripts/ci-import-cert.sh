@@ -45,12 +45,6 @@ security set-key-partition-list \
 security list-keychains -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | tr -d '"') >/dev/null
 security default-keychain -s "$KEYCHAIN_PATH" >/dev/null
 
-CERT_PATH="${RUNNER_TEMP}/pat-cert.pem"
-if security find-certificate -c "PAT Development" -p "$KEYCHAIN_PATH" > "$CERT_PATH"; then
-  security add-trusted-cert -r trustRoot -p codeSign -k "$KEYCHAIN_PATH" "$CERT_PATH" >/dev/null 2>&1 || true
-fi
-rm -f "$CERT_PATH"
-
 identity_names() {
   security find-identity -p codesigning "$KEYCHAIN_PATH" 2>/dev/null | sed -n 's/.*"\([^"]*\)".*/\1/p'
 }
