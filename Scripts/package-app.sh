@@ -30,9 +30,8 @@ Use one of these, then run this script again:
      and let it create an Apple Development certificate. Then:
        PAT_SIGN_IDENTITY="Apple Development: Your Name (TEAMID)" $0
 
-  2. A self-signed certificate named "PAT Development".
-     Keychain Access → Certificate Assistant → Create a Certificate…
-     Identity Type: Self-Signed Root. Certificate Type: Code Signing.
+  2. A self-signed certificate named "PAT Development":
+       ./Scripts/make-signing-cert.sh --import-keychain
 
 The bundle id stays com.hilleldror.pat. Keep the same certificate so
 Accessibility and Screen Recording permission survive the next build.
@@ -41,13 +40,29 @@ EOF
   exit 1
 fi
 
-swift build -c release --product PAT
+if [[ -n "${PAT_BINARY:-}" ]]; then
+  BIN="$PAT_BINARY"
+  if [[ ! -f "$BIN" ]]; then
+    echo "PAT_BINARY does not exist: $BIN" >&2
+    exit 1
+  fi
+else
+  swift build -c release --product PAT
+  BIN="$(swift build -c release --product PAT --show-bin-path)/PAT"
+fi
+
 APP="$ROOT/dist/PAT.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
-cp "$ROOT/.build/release/PAT" "$APP/Contents/MacOS/PAT"
+cp "$BIN" "$APP/Contents/MacOS/PAT"
+chmod +x "$APP/Contents/MacOS/PAT"
 cp "$ROOT/Support/Info.plist" "$APP/Contents/Info.plist"
-codesign --force --sign "$IDENTITY" --identifier "com.hilleldror.pat" "$APP"
+# A self-signed certificate has no Apple timestamp. Skipping the timestamp
+# keeps the signature valid without a paid developer account.
+codesign --force --timestamp=none --sign "$IDENTITY" --identifier "com.hilleldror.pat" "$APP"
 codesign --verify --strict --verbose=2 "$APP"
 echo "Signed dist/PAT.app with: $IDENTITY"
+if lipo -archs "$APP/Contents/MacOS/PAT" >/dev/null 2>&1; then
+  echo "Architectures: $(lipo -archs "$APP/Contents/MacOS/PAT")"
+fi
 echo "Open it with: open \"$APP\""

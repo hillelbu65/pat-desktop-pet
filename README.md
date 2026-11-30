@@ -34,6 +34,30 @@ Meet the full crew in [BOTS.md](BOTS.md).
 
 ---
 
+[![Release](https://img.shields.io/github/v/release/hillelbu65/pat-desktop-pet)](https://github.com/hillelbu65/pat-desktop-pet/releases/latest)
+
+## Install
+
+macOS 13 or later.
+
+1. Download **PAT.dmg** and **PAT.dmg.sha256** from the [latest release](https://github.com/hillelbu65/pat-desktop-pet/releases/latest). In that folder, check the file: `shasum -a 256 -c PAT.dmg.sha256`
+2. Open the disk image and drag **PAT** onto **Applications**.
+3. Open PAT from Applications.
+
+The first open stops on purpose. macOS says it cannot check the app for malicious software, then offers **Open Anyway**. PAT is not notarized, because notarizing needs a paid Apple Developer Program membership, and PAT stays free. After you try to open it once:
+
+1. Open **System Settings → Privacy & Security**.
+2. Choose **Open Anyway** next to the note about PAT.
+3. Confirm **Open**.
+
+You do this once on that Mac. Later launches open normally. Updates are signed with the same certificate, so Accessibility and Screen Recording permission can stay in place.
+
+The same release also has **PAT.zip** and **PAT.zip.sha256** if you would rather skip the disk image. Check it with the same command (`shasum -a 256 -c PAT.zip.sha256`), unzip it, move PAT to Applications, then do the same first-open step.
+
+### If the signing certificate leaks
+
+The release is signed with one self-signed certificate, `PAT Development`. If that `.p12` or its password gets out, run `Scripts/make-signing-cert.sh` again, replace both secrets on the `release` environment, and grant Accessibility and Screen Recording on your Mac once more. See [SECURITY.md](SECURITY.md).
+
 ## What PAT is
 
 PAT is a free, open-source desktop pet for macOS, and the start of an agent that can do everyday tasks on your computer. Pebble, a small porcelain pebble with a tangerine seed, sits on top of your windows. The app itself stays in the menu bar and out of the Dock.
@@ -44,7 +68,7 @@ Pebble's full design, poses, and palette live on the character sheet: [PAT — P
 
 ## Get it running
 
-You need a Mac with macOS 13 or later, and Xcode from the App Store. Xcode is free. PAT does not need a paid Apple Developer Program membership, and it is not notarized. It is meant to run on your own Mac.
+Most people should use Install above. This section is for building PAT from source. You need a Mac with macOS 13 or later, and Xcode from the App Store. Xcode is free. PAT does not need a paid Apple Developer Program membership, and it is not notarized.
 
 ### 1. Get the source
 
@@ -75,28 +99,23 @@ A free Personal Team certificate is short-lived. When Xcode renews it, macOS may
 4. Certificate Type: Code Signing
 5. Create it, and leave it in the login keychain.
 
-Or from Terminal, if you would rather not click through the assistant:
+Or from Terminal. This creates a certificate named `PAT Development`, puts it in your login keychain, and prints the two secrets Releases uses. The printout is a private key. Paste it only into the protected `release` environment, and do not commit it.
 
 ```bash
-cat > pat-dev.cfg <<'EOF'
-[ req ]
-distinguished_name = req_distinguished_name
-prompt = no
-[ req_distinguished_name ]
-CN = PAT Development
-[ v3_codesign ]
-keyUsage = critical, digitalSignature
-extendedKeyUsage = critical, codeSigning
-EOF
-openssl req -x509 -newkey rsa:2048 -keyout pat-dev.key -out pat-dev.crt -days 3650 -nodes \
-  -config pat-dev.cfg -extensions v3_codesign
-openssl pkcs12 -export -inkey pat-dev.key -in pat-dev.crt -out pat-dev.p12 \
-  -name "PAT Development" -passout pass:
-security import pat-dev.p12 -k ~/Library/Keychains/login.keychain-db -T /usr/bin/codesign -P ""
-rm -f pat-dev.key pat-dev.crt pat-dev.p12 pat-dev.cfg
+chmod +x Scripts/make-signing-cert.sh
+./Scripts/make-signing-cert.sh --import-keychain
 ```
 
-Those key files are gitignored. Delete them after the import. The certificate that matters is the one left in your keychain.
+### 4. Publish a release
+
+Releases wait for you before they can see the certificate.
+
+1. On GitHub, open **Settings → Environments → New environment**. Name it `release`.
+2. Under **Required reviewers**, add yourself. A tag push stays paused until you approve that run.
+3. On that environment, add two **environment secrets** (not repository secrets): `MACOS_CERT_PASSWORD` and `MACOS_CERT_P12_BASE64`. The script above prints the values.
+4. Push a tag such as `v0.1.0`. Approve the waiting run. The Release page then gets `PAT.dmg`, `PAT.zip`, and a `.sha256` file for each.
+
+Keep that same certificate for every release. A new one makes macOS ask for Accessibility and Screen Recording permission again. Pull requests never receive these secrets. They only build and test, unsigned.
 
 ### 3. Build the app
 
@@ -193,6 +212,32 @@ Agents working on PAT should read [CLAUDE.md](CLAUDE.md).
 
 <div dir="rtl">
 
+<h2>התקנה</h2>
+
+<p>macOS 13 ומעלה. בלי לבנות מהקוד.</p>
+
+<ol>
+<li>מורידים את <strong>PAT.dmg</strong> ואת <strong>PAT.dmg.sha256</strong> מה<a href="https://github.com/hillelbu65/pat-desktop-pet/releases/latest">גרסה האחרונה</a>. באותה תיקייה בודקים את הקובץ: <code>shasum -a 256 -c PAT.dmg.sha256</code></li>
+<li>פותחים את קובץ הדיסק וגוררים את <strong>PAT</strong> אל <strong>Applications</strong>.</li>
+<li>פותחים את PAT מתוך Applications.</li>
+</ol>
+
+<p>הפתיחה הראשונה נעצרת בכוונה. macOS אומר שאי אפשר לבדוק שהאפליקציה נקייה מתוכנה זדונית, ומציע <strong>Open Anyway</strong>. PAT לא עבר נוטריזציה, כי נוטריזציה דורשת מנוי בתשלום ל-Apple Developer Program, ו-PAT נשאר חינם. אחרי שמנסים לפתוח פעם אחת:</p>
+
+<ol>
+<li>פותחים <strong>System Settings → Privacy &amp; Security</strong>.</li>
+<li>בוחרים <strong>Open Anyway</strong> ליד ההודעה על PAT.</li>
+<li>מאשרים <strong>Open</strong>.</li>
+</ol>
+
+<p>עושים את זה פעם אחת על המק הזה. אחר כך PAT נפתח כרגיל. עדכונים חתומים באותו אישור, כדי שהרשאות נגישות והקלטת מסך יוכלו להישאר.</p>
+
+<p>באותו דף גרסה יש גם <strong>PAT.zip</strong> ו-<strong>PAT.zip.sha256</strong>, אם מעדיפים בלי קובץ דיסק. בודקים עם אותה פקודה (<code>shasum -a 256 -c PAT.zip.sha256</code>), מחלצים, מעבירים את PAT אל Applications, ועושים את אותה פתיחה ראשונה.</p>
+
+<h3>אם אישור החתימה דלף</h3>
+
+<p>הגרסה חתומה באישור אחד בחתימה עצמית, <code>PAT Development</code>. אם קובץ ה-<code>.p12</code> או הסיסמה שלו יוצאים החוצה, מריצים שוב את <code>Scripts/make-signing-cert.sh</code>, מחליפים את שני הסודות בסביבת <code>release</code>, ומעניקים מחדש פעם אחת את הרשאות הנגישות והקלטת המסך. ראו <a href="SECURITY.md">SECURITY.md</a>.</p>
+
 <h2>מה זה PAT</h2>
 
 <p>PAT הוא חיית מחמד חינמית וקוד פתוח לשולחן העבודה ב-macOS, והתחלה של סוכן שיכול לעשות משימות יומיומיות על המחשב. Pebble, חלוק נחל קטן מפורצלן עם גרעין קלמנטינה, יושב מעל החלונות. האפליקציה עצמה נשארת בשורת התפריטים, בלי אייקון ב-Dock.</p>
@@ -203,7 +248,7 @@ Agents working on PAT should read [CLAUDE.md](CLAUDE.md).
 
 <h2>איך מריצים</h2>
 
-<p>צריך מק עם macOS 13 ומעלה, ו-Xcode מחנות האפליקציות. Xcode חינם. PAT לא צריך מנוי בתשלום ל-Apple Developer Program, והוא לא עובר נוטריזציה. הוא נועד לרוץ על המק שלך.</p>
+<p>רוב האנשים משתמשים בהתקנה למעלה. החלק הזה הוא לבנייה מהקוד. צריך מק עם macOS 13 ומעלה, ו-Xcode מחנות האפליקציות. Xcode חינם. PAT לא צריך מנוי בתשלום ל-Apple Developer Program, והוא לא עובר נוטריזציה.</p>
 
 <h3>1. מביאים את הקוד</h3>
 
@@ -236,26 +281,23 @@ cd pat-desktop-pet</code></pre>
 <li>יוצרים אותו, ומשאירים אותו במחזיק המפתחות של ההתחברות.</li>
 </ol>
 
-<p>אפשר גם מהטרמינל:</p>
+<p>אפשר גם מהטרמינל. הפקודה יוצרת אישור בשם <code>PAT Development</code>, שמה אותו ב-Keychain, ומדפיסה את שני הסודות של הגרסאות. ההדפסה היא מפתח פרטי. מדביקים אותה רק לסביבה המוגנת <code>release</code>, ולא מכניסים אותה לגיט.</p>
 
-<pre><code>cat &gt; pat-dev.cfg &lt;&lt;'EOF'
-[ req ]
-distinguished_name = req_distinguished_name
-prompt = no
-[ req_distinguished_name ]
-CN = PAT Development
-[ v3_codesign ]
-keyUsage = critical, digitalSignature
-extendedKeyUsage = critical, codeSigning
-EOF
-openssl req -x509 -newkey rsa:2048 -keyout pat-dev.key -out pat-dev.crt -days 3650 -nodes \
-  -config pat-dev.cfg -extensions v3_codesign
-openssl pkcs12 -export -inkey pat-dev.key -in pat-dev.crt -out pat-dev.p12 \
-  -name "PAT Development" -passout pass:
-security import pat-dev.p12 -k ~/Library/Keychains/login.keychain-db -T /usr/bin/codesign -P ""
-rm -f pat-dev.key pat-dev.crt pat-dev.p12 pat-dev.cfg</code></pre>
+<pre><code>chmod +x Scripts/make-signing-cert.sh
+./Scripts/make-signing-cert.sh --import-keychain</code></pre>
 
-<p>קבצי המפתח האלה לא נכנסים לגיט. מוחקים אותם אחרי הייבוא. האישור שנשאר במחזיק המפתחות הוא זה שחשוב.</p>
+<h3>4. מפרסמים גרסה</h3>
+
+<p>גרסה מחכה לאישור שלך לפני שהיא יכולה לראות את האישור.</p>
+
+<ol>
+<li>ב-GitHub: <strong>Settings → Environments → New environment</strong>. השם: <code>release</code>.</li>
+<li>תחת <strong>Required reviewers</strong> מוסיפים את עצמכם. דחיפת תגית נשארת בהמתנה עד שמאשרים את הריצה.</li>
+<li>בסביבה הזו מוסיפים שני <strong>environment secrets</strong> (לא סודות של הריפו): <code>MACOS_CERT_PASSWORD</code> ו-<code>MACOS_CERT_P12_BASE64</code>. הסקריפט למעלה מדפיס את הערכים.</li>
+<li>דוחפים תגית כמו <code>v0.1.0</code>. מאשרים את הריצה שממתינה. דף הגרסה מקבל <code>PAT.dmg</code>, <code>PAT.zip</code>, וקובץ <code>.sha256</code> לכל אחד.</li>
+</ol>
+
+<p>שומרים את אותו אישור לכל גרסה. אישור חדש גורם ל-macOS לבקש שוב הרשאות נגישות והקלטת מסך. בקשות משיכה לא מקבלות את הסודות האלה. הן רק בונות ובודקות, בלי חתימה.</p>
 
 <h3>3. בונים את האפליקציה</h3>
 
