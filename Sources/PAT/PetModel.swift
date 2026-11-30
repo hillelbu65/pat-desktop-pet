@@ -27,6 +27,8 @@ final class PetModel: ObservableObject {
     @Published var ringButtons: [RingButtonModel] = []
     @Published var ringSelection = 0
     @Published var ringShowsLabels = true
+    @Published var ringCue = false
+    @Published var cardArming = CardArming()
     @Published var isDragging = false
     @Published var dragLook = CGSize.zero
     @Published var askOpen = false
@@ -36,7 +38,6 @@ final class PetModel: ObservableObject {
     @Published var updateOffer: UpdateOffer?
     @Published var updateSnoozed = false
     @Published var updateUserInitiated = false
-    @Published var updateInstallMode = UpdateInstallMode.ask
     @Published var automaticUpdateChecks = true
     @Published var updateStatus: String?
     @Published var reduceMotion = false

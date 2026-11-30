@@ -4,21 +4,24 @@ import PATCore
 import Security
 import Sparkle
 
-/// Sparkle finds and checks the signed update. PAT shows its own card and
-/// never turns on Sparkle's silent install.
-final class SparkleUpdateController: NSObject {
+/// Sparkle finds a signed update. PAT checks the file Sparkle wrote, then asks.
+/// Silent install stays off.
+final class SparkleUpdateController: NSObject, SPUUpdaterDelegate {
     let driver = PATSparkleDriver()
     private var updater: SPUUpdater?
     private var foundReply: ((SPUUserUpdateChoice) -> Void)?
     private var readyReply: ((SPUUserUpdateChoice) -> Void)?
     private var expectedSHA256 = ""
+    private var expectedFileName = ""
     private var pendingVersion = ""
-    private var checksumOK = false
-    private var signatureOK = false
+    private var downloadDirectory: URL?
+    private var filesBefore: Set<String> = []
+    private var downloadedZip: URL?
+    private var actualSHA256: String?
+    private var requirementMatches: Bool?
     private var waitingForQuiet = false
     private var quietTimer: Timer?
     var currentVersion: String = "0.1.0"
-    var installMode: UpdateInstallMode = .ask
     var isQuiet: () -> Bool = { false }
     var onOffer: ((UpdateOffer, Bool) -> Void)?
     var onClearOffer: (() -> Void)?
@@ -30,7 +33,7 @@ final class SparkleUpdateController: NSObject {
             hostBundle: Bundle.main,
             applicationBundle: Bundle.main,
             userDriver: driver,
-            delegate: nil
+            delegate: self
         )
         updater.automaticallyDownloadsUpdates = false
         updater.updateCheckInterval = 6 * 60 * 60
@@ -80,10 +83,8 @@ final class SparkleUpdateController: NSObject {
             self?.receive(item, reply: reply)
         }
         driver.onReady = { [weak self] reply in
-            self?.ready(reply)
-        }
-        driver.onDownloadExtracting = { [weak self] in
-            self?.verifyDownload()
+            self?.readyReply = reply
+            self?.settle()
         }
         driver.onNotFound = { [weak self] in
             self?.driver.userInitiated = false
@@ -98,53 +99,116 @@ final class SparkleUpdateController: NSObject {
     private func receive(_ item: SUAppcastItem, reply: @escaping (SPUUserUpdateChoice) -> Void) {
         let version = item.displayVersionString
         let notes = item.itemDescription ?? ""
-        let sha = Self.sha256(from: item) ?? ""
-        expectedSHA256 = sha
+        expectedSHA256 = Self.sha256(from: item) ?? ""
+        expectedFileName = item.fileURL?.lastPathComponent ?? ""
         pendingVersion = version
-        checksumOK = false
-        signatureOK = false
+        actualSHA256 = nil
+        requirementMatches = nil
+        downloadedZip = nil
         guard let url = item.fileURL else {
-            reply(.dismiss)
+            reply(Self.choice(.unavailable))
             onStatus?(UpdatePolicy.rejectionMessage(.unavailable))
             return
         }
-        let decision = UpdatePolicy.decide(
+        switch UpdatePolicy.consider(
             currentVersion: currentVersion,
             remoteVersion: version,
             downloadURL: url,
-            notes: notes,
-            checksumMatches: !sha.isEmpty,
-            designatedRequirementMatches: true
-        )
-        switch decision {
+            notes: notes
+        ) {
         case .failure(let reason):
-            reply(reason == .notNewer ? .dismiss : .dismiss)
+            reply(Self.choice(reason))
             if reason != .notNewer || driver.userInitiated {
                 onStatus?(UpdatePolicy.rejectionMessage(reason))
             }
             driver.userInitiated = false
         case .success(let offer):
+            guard !expectedSHA256.isEmpty, !expectedFileName.isEmpty else {
+                reply(Self.choice(.checksumMismatch))
+                onStatus?(UpdatePolicy.rejectionMessage(.checksumMismatch))
+                return
+            }
             foundReply = reply
             onOffer?(offer, driver.userInitiated)
-            if foundReply != nil, installMode == .automatic, !driver.userInitiated {
-                reply(.install)
-                foundReply = nil
+        }
+    }
+
+    func updater(_ updater: SPUUpdater, willDownloadUpdate item: SUAppcastItem, with request: NSMutableURLRequest) {
+        _ = updater
+        _ = item
+        if let name = request.url?.lastPathComponent, !name.isEmpty {
+            expectedFileName = name
+        }
+        let directory = Self.persistentDownloadDirectory()
+        downloadDirectory = directory
+        // Sparkle starts writing when this returns, so the "before" list has to be taken now.
+        filesBefore = Self.paths(in: directory)
+    }
+
+    func updater(_ updater: SPUUpdater, didDownloadUpdate item: SUAppcastItem) {
+        _ = updater
+        _ = item
+        let before = filesBefore
+        let directory = downloadDirectory
+        let name = expectedFileName
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let after = Self.paths(in: directory)
+            guard let path = UpdatePolicy.exactNewFile(before: before, after: after, fileName: name) else {
+                DispatchQueue.main.async { self?.noteHash(ok: false) }
+                return
+            }
+            let zip = URL(fileURLWithPath: path)
+            let actual = (try? Data(contentsOf: zip)).map(UpdateInstaller.sha256Hex(of:)) ?? ""
+            DispatchQueue.main.async {
+                self?.downloadedZip = zip
+                self?.actualSHA256 = actual
+                self?.settle()
             }
         }
     }
 
-    private func ready(_ reply: @escaping (SPUUserUpdateChoice) -> Void) {
-        verifyDownload()
-        guard checksumOK, signatureOK else {
-            reply(.skip)
-            onStatus?(
-                checksumOK
-                    ? UpdatePolicy.rejectionMessage(.signatureMismatch)
-                    : UpdatePolicy.rejectionMessage(.checksumMismatch)
-            )
+    func updater(_ updater: SPUUpdater, didExtractUpdate item: SUAppcastItem) {
+        _ = updater
+        _ = item
+        let zip = downloadedZip
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let app = zip.flatMap(Self.appBundle(near:))
+            let matches = app.map(Self.requirementMatches) ?? false
+            DispatchQueue.main.async {
+                self?.requirementMatches = matches
+                self?.settle()
+            }
+        }
+    }
+
+    private func settle() {
+        guard let readyReply else { return }
+        guard let actualSHA256 else { return }
+        if case .failure(let hashFailure) = UpdatePolicy.verifyDownloaded(
+            expectedSHA256: expectedSHA256,
+            actualSHA256: actualSHA256,
+            designatedRequirementMatches: true
+        ), hashFailure == .checksumMismatch || hashFailure == .notHTTPS {
+            self.readyReply = nil
+            readyReply(Self.choice(.checksumMismatch))
+            onStatus?(UpdatePolicy.rejectionMessage(.checksumMismatch))
             return
         }
-        readyReply = reply
+        guard let requirementMatches else { return }
+        switch UpdatePolicy.verifyDownloaded(
+            expectedSHA256: expectedSHA256,
+            actualSHA256: actualSHA256,
+            designatedRequirementMatches: requirementMatches
+        ) {
+        case .failure(let reason):
+            self.readyReply = nil
+            readyReply(Self.choice(reason))
+            onStatus?(UpdatePolicy.rejectionMessage(reason))
+            return
+        case .success:
+            break
+        }
+        guard !waitingForQuiet else { return }
         waitingForQuiet = true
         quietTimer?.invalidate()
         let timer = Timer(timeInterval: 0.4, repeats: true) { [weak self] _ in
@@ -164,22 +228,59 @@ final class SparkleUpdateController: NSObject {
         self.readyReply = nil
     }
 
-    private func verifyDownload() {
-        if !checksumOK, let zip = Self.recentFile(extensions: ["zip"]),
-           let matches = try? UpdateInstaller.checksumMatches(file: zip, expectedHex: expectedSHA256), matches {
-            checksumOK = true
+    private static func choice(_ rejection: UpdateRejection) -> SPUUserUpdateChoice {
+        switch UpdatePolicy.failureResponse {
+        case .dismiss:
+            _ = rejection
+            return .dismiss
         }
-        if let app = Self.recentApp(), Self.requirementMatches(app) {
-            signatureOK = true
+    }
+
+    static func persistentDownloadDirectory() -> URL {
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        let bundle = Bundle.main.bundleIdentifier ?? "com.hilleldror.pat"
+        return caches
+            .appendingPathComponent(bundle, isDirectory: true)
+            .appendingPathComponent("org.sparkle-project.Sparkle", isDirectory: true)
+            .appendingPathComponent("PersistentDownloads", isDirectory: true)
+    }
+
+    private static func paths(in directory: URL?) -> Set<String> {
+        guard let directory else { return [] }
+        guard let enumerator = FileManager.default.enumerator(
+            at: directory,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        ) else { return [] }
+        var paths: Set<String> = []
+        for case let url as URL in enumerator {
+            paths.insert(url.path)
         }
+        return paths
+    }
+
+    private static func appBundle(near zip: URL) -> URL? {
+        let root = zip.deletingLastPathComponent()
+        guard let enumerator = FileManager.default.enumerator(
+            at: root,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) else { return nil }
+        for case let url as URL in enumerator where url.lastPathComponent == "PAT.app" {
+            return url
+        }
+        return nil
     }
 
     private static func requirementMatches(_ app: URL) -> Bool {
         if app.standardizedFileURL == Bundle.main.bundleURL.standardizedFileURL { return false }
         var owner: SecCode?
         guard SecCodeCopySelf([], &owner) == errSecSuccess, let owner else { return false }
+        var staticOwner: SecStaticCode?
+        guard SecCodeCopyStaticCode(owner, [], &staticOwner) == errSecSuccess, let staticOwner else { return false }
         var requirement: SecRequirement?
-        guard SecCodeCopyDesignatedRequirement(owner, [], &requirement) == errSecSuccess, let requirement else {
+        guard SecCodeCopyDesignatedRequirement(staticOwner, [], &requirement) == errSecSuccess, let requirement else {
             return false
         }
         var candidate: SecStaticCode?
@@ -189,52 +290,11 @@ final class SparkleUpdateController: NSObject {
         return SecStaticCodeCheckValidity(candidate, [], requirement) == errSecSuccess
     }
 
-    private static func recentFile(extensions: [String]) -> URL? {
-        let roots = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)
-        let cutoff = Date().addingTimeInterval(-20 * 60)
-        var best: (URL, Date)?
-        for root in roots {
-            guard let enumerator = FileManager.default.enumerator(
-                at: root,
-                includingPropertiesForKeys: [.contentModificationDateKey],
-                options: [.skipsHiddenFiles]
-            ) else { continue }
-            for case let url as URL in enumerator {
-                guard extensions.contains(url.pathExtension.lowercased()) else { continue }
-                let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-                guard modified >= cutoff else { continue }
-                if best == nil || modified > best!.1 { best = (url, modified) }
-            }
-        }
-        return best?.0
-    }
-
-    private static func recentApp() -> URL? {
-        let roots = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)
-        let cutoff = Date().addingTimeInterval(-20 * 60)
-        var best: (URL, Date)?
-        for root in roots {
-            guard let enumerator = FileManager.default.enumerator(
-                at: root,
-                includingPropertiesForKeys: [.contentModificationDateKey, .isDirectoryKey],
-                options: [.skipsHiddenFiles]
-            ) else { continue }
-            for case let url as URL in enumerator {
-                guard url.lastPathComponent == "PAT.app" else { continue }
-                let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-                guard modified >= cutoff else { continue }
-                if best == nil || modified > best!.1 { best = (url, modified) }
-            }
-        }
-        return best?.0
-    }
-
     static func sha256(from item: SUAppcastItem) -> String? {
         if let notes = item.itemDescription {
             for line in notes.split(whereSeparator: \.isNewline) {
                 let trimmed = line.trimmingCharacters(in: .whitespaces)
-                let lower = trimmed.lowercased()
-                if lower.hasPrefix("sha256:") {
+                if trimmed.lowercased().hasPrefix("sha256:") {
                     let hex = trimmed.dropFirst(7).trimmingCharacters(in: .whitespaces)
                     if hex.count >= 64 { return String(hex.prefix(64)) }
                 }
@@ -246,16 +306,10 @@ final class SparkleUpdateController: NSObject {
     private static func hex(in value: Any) -> String? {
         if let text = value as? String {
             let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if cleaned.count == 64, cleaned.allSatisfy({ $0.isHexDigit }) { return cleaned }
+            if cleaned.count == 64, cleaned.allSatisfy(\.isHexDigit) { return cleaned }
         }
         if let dictionary = value as? [String: Any] {
-            for (key, nested) in dictionary {
-                if key.lowercased().contains("sha256"), let found = hex(in: nested) { return found }
-                if let found = hex(in: nested) { return found }
-            }
-        }
-        if let list = value as? [Any] {
-            for nested in list {
+            for (key, nested) in dictionary where key.lowercased().contains("sha256") {
                 if let found = hex(in: nested) { return found }
             }
         }
@@ -277,11 +331,11 @@ final class PATSparkleDriver: NSObject, SPUUserDriver {
     var onUserCheckStarted: (() -> Void)?
     var onFound: ((SUAppcastItem, @escaping (SPUUserUpdateChoice) -> Void) -> Void)?
     var onReady: ((@escaping (SPUUserUpdateChoice) -> Void) -> Void)?
-    var onDownloadExtracting: (() -> Void)?
     var onNotFound: (() -> Void)?
     var onError: ((Error) -> Void)?
 
-    func showUpdatePermissionRequest(_ request: SPUUpdatePermissionRequest, reply: @escaping (SUUpdatePermissionResponse) -> Void) {
+    func show(_ request: SPUUpdatePermissionRequest, reply: @escaping (SUUpdatePermissionResponse) -> Void) {
+        _ = request
         reply(
             SUUpdatePermissionResponse(
                 automaticUpdateChecks: true,
@@ -302,11 +356,16 @@ final class PATSparkleDriver: NSObject, SPUUserDriver {
         onFound?(appcastItem, reply)
     }
 
-    func showUpdateReleaseNotes(downloadData: SPUDownloadData) {}
+    func showUpdateReleaseNotes(with downloadData: SPUDownloadData) {
+        _ = downloadData
+    }
 
-    func showUpdateReleaseNotesFailedToDownloadWithError(_ error: Error) {}
+    func showUpdateReleaseNotesFailedToDownloadWithError(_ error: Error) {
+        _ = error
+    }
 
     func showUpdateNotFoundWithError(_ error: Error, acknowledgement: @escaping () -> Void) {
+        _ = error
         onNotFound?()
         acknowledgement()
         userInitiated = false
@@ -322,17 +381,21 @@ final class PATSparkleDriver: NSObject, SPUUserDriver {
         _ = cancellation
     }
 
-    func showDownloadDidReceiveExpectedContentLength(_ expectedContentLength: UInt64) {}
-
-    func showDownloadDidReceive(dataOfLength length: UInt64) {}
-
-    func showDownloadDidStartExtractingUpdate() {
-        onDownloadExtracting?()
+    func showDownloadDidReceiveExpectedContentLength(_ expectedContentLength: UInt64) {
+        _ = expectedContentLength
     }
 
-    func showExtractionReceivedProgress(_ progress: Double) {}
+    func showDownloadDidReceiveData(ofLength length: UInt64) {
+        _ = length
+    }
 
-    func showReadyToInstallAndRelaunch(_ reply: @escaping (SPUUserUpdateChoice) -> Void) {
+    func showDownloadDidStartExtractingUpdate() {}
+
+    func showExtractionReceivedProgress(_ progress: Double) {
+        _ = progress
+    }
+
+    func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
         onReady?(reply)
     }
 

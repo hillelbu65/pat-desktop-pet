@@ -3,10 +3,13 @@ import Foundation
 public struct ShareWindow: Equatable, Sendable {
     public var bundleID: String?
     public var title: String
+    /// Window level. A share toolbar sits above the normal layer even when its title is hidden.
+    public var layer: Int
 
-    public init(bundleID: String?, title: String) {
+    public init(bundleID: String?, title: String, layer: Int = 0) {
         self.bundleID = bundleID
         self.title = title
+        self.layer = layer
     }
 }
 
@@ -60,6 +63,9 @@ public enum ScreenShareHeuristic {
         "com.apple.ScreenSharing",
     ]
 
+    /// The Cmd-Shift-5 capture panel. It only exists while capture UI is up.
+    public static let captureUIBundleID = "com.apple.screencaptureui"
+
     public static func assess(_ snapshot: ShareSnapshot) -> ShareVerdict {
         if snapshot.screenWatcherPresent == true {
             let name = frontmostName(in: snapshot) ?? "the screen"
@@ -94,11 +100,14 @@ public enum ScreenShareHeuristic {
 
         if snapshot.microphoneInUse, let front, meetingBundleIDs.contains(front) {
             let name = displayName(for: front) ?? "A meeting"
-            return ShareVerdict(
-                concealPebble: false,
-                collapseCards: true,
-                badge: true,
-                explanation: "\(name) is using the microphone"
+            return uncertain(
+                ShareVerdict(
+                    concealPebble: false,
+                    collapseCards: true,
+                    badge: true,
+                    explanation: "\(name) is using the microphone"
+                ),
+                watcher: snapshot.screenWatcherPresent
             )
         }
 
@@ -107,18 +116,36 @@ public enum ScreenShareHeuristic {
             return recorderBundleIDs.contains(id)
         }) {
             let name = displayName(for: recorder.bundleID) ?? "A recorder"
-            return ShareVerdict(
-                concealPebble: false,
-                collapseCards: false,
-                badge: true,
-                explanation: "\(name) is open"
+            return uncertain(
+                ShareVerdict(
+                    concealPebble: false,
+                    collapseCards: false,
+                    badge: true,
+                    explanation: "\(name) is open"
+                ),
+                watcher: snapshot.screenWatcherPresent
             )
         }
 
-        return ShareVerdict(concealPebble: false, collapseCards: false, badge: false, explanation: nil)
+        return uncertain(
+            ShareVerdict(concealPebble: false, collapseCards: false, badge: false, explanation: nil),
+            watcher: snapshot.screenWatcherPresent
+        )
+    }
+
+    /// A missing watcher is not the same as "nothing is shared". Cards collapse to a badge.
+    private static func uncertain(_ verdict: ShareVerdict, watcher: Bool?) -> ShareVerdict {
+        guard watcher == nil, !verdict.concealPebble else { return verdict }
+        return ShareVerdict(
+            concealPebble: false,
+            collapseCards: true,
+            badge: true,
+            explanation: verdict.explanation ?? "Screen sharing is uncertain"
+        )
     }
 
     public static func isShareOrRecordingWindow(_ window: ShareWindow) -> Bool {
+        if window.bundleID == captureUIBundleID { return true }
         let title = window.title.lowercased()
         let shareMarks = [
             "zoom share",
@@ -129,7 +156,11 @@ public enum ScreenShareHeuristic {
             "screen share",
         ]
         if shareMarks.contains(where: { title.contains($0) }) { return true }
-        guard let id = window.bundleID, recorderBundleIDs.contains(id) else { return false }
+        guard let id = window.bundleID else { return false }
+        let known = meetingBundleIDs.contains(id) || recorderBundleIDs.contains(id)
+        // Without Screen Recording permission the title is empty. The toolbar still sits on a higher layer.
+        if known && window.layer != 0 { return true }
+        guard recorderBundleIDs.contains(id) else { return false }
         return title.contains("recording") || title.contains("broadcast")
     }
 
@@ -141,6 +172,7 @@ public enum ScreenShareHeuristic {
         case "com.obsproject.obs-studio": return "OBS"
         case "com.loom.desktop": return "Loom"
         case "com.apple.ScreenSharing": return "Screen Sharing"
+        case captureUIBundleID: return "Screenshot"
         default: return nil
         }
     }

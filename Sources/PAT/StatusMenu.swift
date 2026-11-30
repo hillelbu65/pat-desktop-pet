@@ -49,7 +49,7 @@ enum StatusMenu {
             let hidden = NSMenuItem(title: "Hidden: \(explanation)", action: nil, keyEquivalent: "")
             hidden.isEnabled = false
             menu.addItem(hidden)
-            menu.addItem(item("Show anyway", #selector(PetController.showAnyway(_:)), target))
+            menu.addItem(item(text("הצג בכל זאת", "Show anyway"), #selector(PetController.showAnyway(_:)), target))
         } else if let explanation = model.share.explanation, model.share.badge {
             let badge = NSMenuItem(title: explanation, action: nil, keyEquivalent: "")
             badge.isEnabled = false
@@ -60,17 +60,15 @@ enum StatusMenu {
             menu.addItem(detected)
         }
 
+        let look = item(text("הסתכל על המסך", "Look at screen"), #selector(PetController.lookAtScreen(_:)), target)
+        look.isEnabled = RingGate.canOpen(cardsCollapsed: model.cardsCollapsed, concealed: model.isConcealed, entry: .menu)
+        menu.addItem(look)
+
         menu.addItem(.separator())
-        menu.addItem(item("Check for Updates", #selector(PetController.checkForUpdates(_:)), target))
-        let checks = item("Update automatically", #selector(PetController.toggleAutomaticChecks(_:)), target)
+        menu.addItem(item(text("בדוק עדכונים", "Check for Updates"), #selector(PetController.checkForUpdates(_:)), target))
+        let checks = item(text("בדוק עדכונים אוטומטית", "Check for updates automatically"), #selector(PetController.toggleAutomaticChecks(_:)), target)
         checks.state = model.automaticUpdateChecks ? .on : .off
         menu.addItem(checks)
-        let ask = item("Install updates: Ask me", #selector(PetController.chooseAskToInstall(_:)), target)
-        ask.state = model.updateInstallMode == .ask ? .on : .off
-        menu.addItem(ask)
-        let automatic = item("Install updates: Automatically", #selector(PetController.chooseAutomaticInstall(_:)), target)
-        automatic.state = model.updateInstallMode == .automatic ? .on : .off
-        menu.addItem(automatic)
         if let status = model.updateStatus, !status.isEmpty {
             let line = NSMenuItem(title: status, action: nil, keyEquivalent: "")
             line.isEnabled = false
@@ -140,6 +138,10 @@ enum StatusMenu {
         let parent = NSMenuItem(title: "AI", action: nil, keyEquivalent: "")
         parent.submenu = menu
         return parent
+    }
+
+    private static func text(_ hebrew: String, _ english: String) -> String {
+        Locale.preferredLanguages.first?.hasPrefix("he") == true ? hebrew : english
     }
 
     private static func item(_ title: String, _ action: Selector, _ target: AnyObject) -> NSMenuItem {

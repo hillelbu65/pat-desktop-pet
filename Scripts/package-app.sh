@@ -61,17 +61,56 @@ mkdir -p "$APP/Contents/MacOS"
 cp "$BIN" "$APP/Contents/MacOS/PAT"
 chmod +x "$APP/Contents/MacOS/PAT"
 cp "$ROOT/Support/Info.plist" "$APP/Contents/Info.plist"
-if [[ -n "${SPARKLE_PUBLIC_ED_KEY:-}" ]]; then
-  /usr/libexec/PlistBuddy -c "Delete :SUPublicEDKey" "$APP/Contents/Info.plist" >/dev/null 2>&1 || true
-  /usr/libexec/PlistBuddy -c "Add :SUPublicEDKey string ${SPARKLE_PUBLIC_ED_KEY}" "$APP/Contents/Info.plist"
+# SUPublicEDKey is committed in Support/Info.plist. Do not replace it from a secret.
+
+FRAMEWORK="$(find "$ROOT/.build" -type d -path "*macos-arm64_x86_64/Sparkle.framework" | head -n 1 || true)"
+if [[ -z "$FRAMEWORK" || ! -d "$FRAMEWORK/Versions/B" ]]; then
+  echo "Sparkle.framework was not in the build. PAT cannot launch without it." >&2
+  exit 1
 fi
-# A self-signed certificate has no Apple timestamp. Skipping the timestamp
-# keeps the signature valid without a paid developer account.
-sign_args=(--force --timestamp=none --sign "$IDENTITY" --identifier "com.hilleldror.pat")
+mkdir -p "$APP/Contents/Frameworks"
+ditto "$FRAMEWORK" "$APP/Contents/Frameworks/Sparkle.framework"
+if ! otool -l "$APP/Contents/MacOS/PAT" | grep -A2 LC_RPATH | grep -q "@executable_path/../Frameworks"; then
+  install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/MacOS/PAT"
+fi
+if ! otool -L "$APP/Contents/MacOS/PAT" | grep -q "@rpath/Sparkle.framework"; then
+  echo "PAT is not linked to Sparkle with @rpath." >&2
+  otool -L "$APP/Contents/MacOS/PAT" >&2
+  exit 1
+fi
+
+# A self-signed certificate has no Apple timestamp. Hardened Runtime is still on.
+# Sign inside out. Do not use --deep.
+sign_args=(--force --options runtime --timestamp=none --sign "$IDENTITY")
 if [[ -n "${PAT_KEYCHAIN_PATH:-}" ]]; then
   sign_args+=(--keychain "$PAT_KEYCHAIN_PATH")
 fi
-codesign "${sign_args[@]}" "$APP"
+FW="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
+sign_nested() {
+  codesign "${sign_args[@]}" "$1"
+}
+if [[ -d "$FW/XPCServices" ]]; then
+  for xpc in "$FW/XPCServices/"*.xpc; do
+    [[ -d "$xpc" ]] || continue
+    if [[ -d "$xpc/Contents/MacOS" ]]; then
+      for bin in "$xpc/Contents/MacOS/"*; do
+        [[ -f "$bin" ]] && sign_nested "$bin"
+      done
+    fi
+    sign_nested "$xpc"
+  done
+fi
+if [[ -f "$FW/Autoupdate" ]]; then
+  sign_nested "$FW/Autoupdate"
+fi
+if [[ -d "$FW/Updater.app" ]]; then
+  if [[ -f "$FW/Updater.app/Contents/MacOS/Updater" ]]; then
+    sign_nested "$FW/Updater.app/Contents/MacOS/Updater"
+  fi
+  sign_nested "$FW/Updater.app"
+fi
+sign_nested "$APP/Contents/Frameworks/Sparkle.framework"
+codesign "${sign_args[@]}" --identifier "com.hilleldror.pat" "$APP"
 codesign --verify --strict --verbose=2 "$APP"
 echo "Signed dist/PAT.app with: $IDENTITY"
 if lipo -archs "$APP/Contents/MacOS/PAT" >/dev/null 2>&1; then

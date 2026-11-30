@@ -24,7 +24,17 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Check out the repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Check the committed Sparkle public key
+        run: |
+          set -euo pipefail
+          key="$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' Support/Info.plist)"
+          python3 -c 'import base64,sys; raw=base64.b64decode(sys.argv[1]); assert len(raw)==32, "SUPublicEDKey must be 32 bytes"' "$key"
+          if grep -q 'SPARKLE_PUBLIC_ED_KEY' Scripts/package-app.sh; then
+            echo "package-app.sh must not replace the committed SUPublicEDKey."
+            exit 1
+          fi
 
       - name: Show the Swift toolchain
         run: |

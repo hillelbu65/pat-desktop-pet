@@ -13,6 +13,9 @@ dist/
 *.p12
 *.pem
 *.key
+*.db
+.env
+Signing.local.xcconfig
 sparkle-eddsa-seed
 pat-dev.cfg
 .idea/

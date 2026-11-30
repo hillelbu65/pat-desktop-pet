@@ -15,7 +15,8 @@ struct PebbleChrome: View {
                     state: model.state,
                     isCapturing: model.isCapturing,
                     updatePending: model.updatePending,
-                    look: model.dragLook
+                    look: model.dragLook,
+                    ringCue: model.ringCue
                 )
             }
         }
@@ -32,7 +33,8 @@ struct PetChromeView: View {
     var onSkip: () -> Void
     var onRing: (String) -> Void
     var onAskSubmit: () -> Void
-    var installArmed: Bool
+    var onFocusCard: () -> Void
+    var onCloseCard: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -47,8 +49,13 @@ struct PetChromeView: View {
                 ApprovalCardView(
                     request: approval,
                     note: model.approvalNote,
+                    armed: model.cardArming.armed,
+                    progress: model.cardArming.progress(now: Date()),
+                    reduceMotion: reduceMotion,
                     onAllow: onAllow,
-                    onDeny: onDeny
+                    onDeny: onDeny,
+                    onClose: onCloseCard,
+                    onFocus: onFocusCard
                 )
                 .frame(width: PetLayout.card.width, height: PetLayout.card.height)
                 .padding(.bottom, PetLayout.margin + PetLayout.pebble.height + PetLayout.gap)
@@ -56,10 +63,14 @@ struct PetChromeView: View {
             if model.showsUpdateCard, let offer = model.updateOffer {
                 UpdateCardView(
                     offer: offer,
-                    armed: installArmed,
+                    armed: model.cardArming.armed,
+                    progress: model.cardArming.progress(now: Date()),
+                    reduceMotion: reduceMotion,
                     onInstall: onInstall,
                     onLater: onLater,
-                    onSkip: onSkip
+                    onSkip: onSkip,
+                    onClose: onCloseCard,
+                    onFocus: onFocusCard
                 )
                 .frame(width: PetLayout.updateCard.width, height: PetLayout.updateCard.height)
                 .padding(.bottom, PetLayout.margin + PetLayout.pebble.height + PetLayout.gap)
@@ -76,7 +87,7 @@ struct PetChromeView: View {
                 askField
                     .padding(.bottom, PetLayout.margin + PetLayout.pebble.height + 8)
             }
-            if model.ringOpen {
+            if !model.ringButtons.isEmpty {
                 ring
             }
         }
@@ -105,14 +116,16 @@ struct PetChromeView: View {
         .opacity(model.ringOpen ? 1 : 0)
         .animation(
             reduceMotion
-                ? .easeInOut(duration: 0.15)
-                : .spring(response: 0.38, dampingFraction: 0.72).delay(Double(index) * 0.03),
+                ? .easeOut(duration: 0.15)
+                : (model.ringOpen
+                    ? .spring(response: 0.38, dampingFraction: 0.72).delay(Double(index) * 0.03)
+                    : .easeIn(duration: 0.12)),
             value: model.ringOpen
         )
     }
 
     private var askField: some View {
-        TextField(hebrew ? "שאלו את PAT" : "Ask PAT", text: $model.askText)
+        TextField(hebrew ? "שאל את PAT" : "Ask PAT", text: $model.askText)
             .textFieldStyle(.roundedBorder)
             .frame(width: 220)
             .onSubmit(onAskSubmit)
@@ -136,31 +149,46 @@ private struct RingButton: View {
     var selected: Bool
     var action: () -> Void
     @State private var hovering = false
+    @Environment(\.colorScheme) private var scheme
+
+    private var asksFirst: Bool { button.id == "look" }
 
     var body: some View {
         Button(action: action) {
             ZStack {
                 Circle()
-                    .fill(.ultraThinMaterial)
+                    .fill(asksFirst ? Clay.lilac(scheme).opacity(0.28) : Color.white.opacity(0.01))
+                    .background(.ultraThinMaterial, in: Circle())
                     .frame(width: PetLayout.ringVisual, height: PetLayout.ringVisual)
                 Circle()
-                    .strokeBorder(Color.primary.opacity(selected ? 0.45 : 0.12), lineWidth: selected ? 2 : 1)
+                    .strokeBorder(
+                        asksFirst ? Clay.lilac(scheme) : Color.primary.opacity(selected ? 0.45 : 0.12),
+                        lineWidth: selected ? 2 : 1
+                    )
                     .frame(width: PetLayout.ringVisual, height: PetLayout.ringVisual)
                 Image(systemName: button.symbol)
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(asksFirst ? Clay.lilac(scheme) : Color.primary)
             }
             .frame(width: PetLayout.ringHit, height: PetLayout.ringHit)
             .overlay(alignment: .top) {
-                if showsLabel || hovering {
-                    Text(button.title)
-                        .font(.system(size: 11, weight: .medium))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .fixedSize()
-                        .offset(y: -18)
+                VStack(spacing: 2) {
+                    if showsLabel || hovering {
+                        Text(button.title)
+                            .font(.system(size: 11, weight: .medium))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .fixedSize()
+                    }
+                    if asksFirst {
+                        Text(Locale.preferredLanguages.first?.hasPrefix("he") == true ? "שואל קודם" : "asks first")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(Clay.lilac(scheme))
+                            .fixedSize()
+                    }
                 }
+                .offset(y: -22)
             }
         }
         .buttonStyle(.plain)
@@ -170,12 +198,45 @@ private struct RingButton: View {
     }
 }
 
+struct ArmedPrimaryButton: View {
+    var title: String
+    var armed: Bool
+    var progress: Double
+    var reduceMotion: Bool
+    var action: () -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Button(title) {
+            if armed { action() }
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(Clay.seed(scheme))
+        .disabled(!armed)
+        .overlay {
+            if !reduceMotion && !armed {
+                GeometryReader { proxy in
+                    Rectangle()
+                        .fill(Color.white.opacity(0.38))
+                        .frame(width: proxy.size.width * progress)
+                }
+                .allowsHitTesting(false)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+        }
+    }
+}
+
 struct UpdateCardView: View {
     var offer: UpdateOffer
     var armed: Bool
+    var progress: Double
+    var reduceMotion: Bool
     var onInstall: () -> Void
     var onLater: () -> Void
     var onSkip: () -> Void
+    var onClose: () -> Void
+    var onFocus: () -> Void
 
     @Environment(\.colorScheme) private var scheme
 
@@ -196,18 +257,37 @@ struct UpdateCardView: View {
                     .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if reduceMotion && !armed {
+                Text(hebrew ? "מוכן בעוד שנייה" : "Ready in 1 s")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             HStack(spacing: 8) {
                 Button(hebrew ? "אחר כך" : "Later", action: onLater)
                     .buttonStyle(.bordered)
                 Button(hebrew ? "דלג על גרסה זו" : "Skip this version", action: onSkip)
                     .buttonStyle(.bordered)
                 Spacer(minLength: 4)
-                Button(hebrew ? "התקן" : "Install", action: onInstall)
-                    .buttonStyle(.borderedProminent)
-                    .tint(Clay.seed(scheme))
-                    .disabled(!armed)
+                ArmedPrimaryButton(
+                    title: hebrew ? "התקן" : "Install",
+                    armed: armed,
+                    progress: progress,
+                    reduceMotion: reduceMotion,
+                    action: onInstall
+                )
             }
         }
+        .overlay(alignment: .topTrailing) {
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .bold))
+            }
+            .buttonStyle(.plain)
+            .padding(8)
+            .accessibilityLabel(Text(hebrew ? "סגור" : "Close"))
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onFocus)
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background {

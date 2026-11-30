@@ -7,8 +7,13 @@ import SwiftUI
 struct ApprovalCardView: View {
     var request: ApprovalRequest
     var note: String?
+    var armed: Bool = false
+    var progress: Double = 0
+    var reduceMotion: Bool = false
     var onAllow: () -> Void
     var onDeny: () -> Void
+    var onClose: () -> Void = {}
+    var onFocus: () -> Void = {}
 
     @Environment(\.colorScheme) private var scheme
 
@@ -34,15 +39,35 @@ struct ApprovalCardView: View {
                     .foregroundStyle(Clay.ash(scheme))
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if reduceMotion && !armed {
+                Text(hebrew ? "מוכן בעוד שנייה" : "Ready in 1 s")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             HStack(spacing: 8) {
                 Button(hebrew ? "דחה" : "Deny", action: onDeny)
                     .buttonStyle(.bordered)
                 Spacer(minLength: 8)
-                Button(hebrew ? "אשר" : "Allow", action: onAllow)
-                    .buttonStyle(.borderedProminent)
-                    .tint(Clay.seed(scheme))
+                ArmedPrimaryButton(
+                    title: hebrew ? "אשר" : "Allow",
+                    armed: armed,
+                    progress: progress,
+                    reduceMotion: reduceMotion,
+                    action: onAllow
+                )
             }
         }
+        .overlay(alignment: .topTrailing) {
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .bold))
+            }
+            .buttonStyle(.plain)
+            .padding(8)
+            .accessibilityLabel(Text(hebrew ? "סגור" : "Close"))
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onFocus)
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background {

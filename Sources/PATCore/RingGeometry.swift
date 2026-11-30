@@ -16,6 +16,7 @@ public struct RingSlot: Equatable, Sendable {
 }
 
 /// A half-circle fan that opens toward the middle of the screen.
+/// Ask is always the highest button. Hebrew mirrors the fan across Pebble.
 public enum RingGeometry {
     public static let buttonDiameter: Double = 36
     public static let hitDiameter: Double = 44
@@ -34,13 +35,12 @@ public enum RingGeometry {
         rightToLeft: Bool
     ) -> [RingSlot] {
         guard !ids.isEmpty else { return [] }
-        let ordered = rightToLeft ? Array(ids.reversed()) : ids
         let safe = visibleRect.insetBy(dx: margin + hitDiameter / 2, dy: margin + hitDiameter / 2)
         let toward = direction(from: anchor, to: PATPoint(x: visibleRect.midX, y: visibleRect.midY))
         var span = Double.pi
         var radius = Self.radius(pebbleRadius: pebbleRadius)
         let minimum = pebbleRadius + gapFromPebbleEdge + 4
-        var placed = place(ids: ordered, anchor: anchor, heading: toward, span: span, radius: radius)
+        var placed = fan(ids: ids, anchor: anchor, heading: toward, span: span, radius: radius, rightToLeft: rightToLeft)
         for _ in 0..<16 {
             if fits(placed, in: safe) { return placed }
             if radius > minimum + 6 {
@@ -48,7 +48,14 @@ public enum RingGeometry {
             } else {
                 span *= 0.82
             }
-            placed = place(ids: ordered, anchor: anchor, heading: toward, span: span, radius: max(radius, minimum))
+            placed = fan(
+                ids: ids,
+                anchor: anchor,
+                heading: toward,
+                span: span,
+                radius: max(radius, minimum),
+                rightToLeft: rightToLeft
+            )
         }
         return placed
     }
@@ -57,23 +64,41 @@ public enum RingGeometry {
         slots.allSatisfy { rect.contains($0.center) }
     }
 
-    private static func place(
+    private static func fan(
         ids: [String],
         anchor: PATPoint,
         heading: Double,
         span: Double,
-        radius: Double
+        radius: Double,
+        rightToLeft: Bool
     ) -> [RingSlot] {
         let count = ids.count
-        return ids.enumerated().map { index, id in
+        let points: [PATPoint] = (0..<count).map { index in
             let t = count == 1 ? 0 : (Double(index) / Double(count - 1) - 0.5)
             let angle = heading + t * span
-            return RingSlot(
-                id: id,
-                center: PATPoint(
-                    x: anchor.x + cos(angle) * radius,
-                    y: anchor.y + sin(angle) * radius
-                )
+            return PATPoint(
+                x: anchor.x + cos(angle) * radius,
+                y: anchor.y + sin(angle) * radius
+            )
+        }
+        let top = points.indices.max(by: { points[$0].y < points[$1].y }) ?? 0
+        var order = [top]
+        var step = 1
+        while order.count < count {
+            let right = top + step
+            let left = top - step
+            if right < count { order.append(right) }
+            if left >= 0 && order.count < count { order.append(left) }
+            step += 1
+        }
+        let slots = order.enumerated().map { index, pointIndex in
+            RingSlot(id: ids[index], center: points[pointIndex])
+        }
+        guard rightToLeft else { return slots }
+        return slots.map { slot in
+            RingSlot(
+                id: slot.id,
+                center: PATPoint(x: (2 * anchor.x) - slot.center.x, y: slot.center.y)
             )
         }
     }
@@ -83,5 +108,19 @@ public enum RingGeometry {
         let dy = to.y - from.y
         if abs(dx) < 0.5 && abs(dy) < 0.5 { return Double.pi / 2 }
         return atan2(dy, dx)
+    }
+}
+
+public enum RingEntry: Equatable, Sendable {
+    case ring
+    case hotkey
+    case menu
+}
+
+/// Sharing collapses cards. Nothing that can look at the screen may open then.
+public enum RingGate {
+    public static func canOpen(cardsCollapsed: Bool, concealed: Bool, entry: RingEntry) -> Bool {
+        _ = entry
+        return !cardsCollapsed && !concealed
     }
 }

@@ -1,11 +1,18 @@
 import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 #if canImport(Darwin)
 import Darwin
 #endif
 
 public enum UpdateInstallMode: String, Codable, Sendable {
-    case automatic
     case ask
+}
+
+public enum UpdateFailureResponse: Equatable, Sendable {
+    /// A failed check must not skip the version. Skip is only a person's choice.
+    case dismiss
 }
 
 public enum UpdateRejection: Error, Equatable, Sendable {
@@ -30,8 +37,9 @@ public struct UpdateOffer: Equatable, Sendable {
 }
 
 public enum UpdatePolicy {
-    /// Ask is the default until the owner chooses otherwise.
+    /// Installs always ask. There is no automatic install.
     public static let defaultInstallMode = UpdateInstallMode.ask
+    public static let failureResponse = UpdateFailureResponse.dismiss
 
     public static func compare(current: String, remote: String) -> ComparisonResult {
         let left = components(current)
@@ -44,6 +52,24 @@ public enum UpdatePolicy {
             if a > b { return .orderedDescending }
         }
         return .orderedSame
+    }
+
+    /// Version and HTTPS only. The file's hash and signature are checked after Sparkle writes it.
+    public static func consider(
+        currentVersion: String,
+        remoteVersion: String,
+        downloadURL: URL,
+        notes: String
+    ) -> Result<UpdateOffer, UpdateRejection> {
+        guard let scheme = downloadURL.scheme?.lowercased(), scheme == "https" else {
+            return .failure(.notHTTPS)
+        }
+        guard compare(current: currentVersion, remote: remoteVersion) == .orderedAscending else {
+            return .failure(.notNewer)
+        }
+        return .success(
+            UpdateOffer(version: remoteVersion, notes: summaryLines(from: notes), downloadURL: downloadURL)
+        )
     }
 
     public static func decide(
@@ -100,6 +126,27 @@ public enum UpdatePolicy {
         return lines.prefix(limit).joined(separator: "\n")
     }
 
+    /// Checks the bytes Sparkle actually wrote and the designated requirement of that app.
+    public static func verifyDownloaded(
+        expectedSHA256: String,
+        actualSHA256: String,
+        designatedRequirementMatches: Bool
+    ) -> Result<Void, UpdateRejection> {
+        let expected = expectedSHA256.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let actual = actualSHA256.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard expected.count == 64, actual == expected else { return .failure(.checksumMismatch) }
+        guard designatedRequirementMatches else { return .failure(.signatureMismatch) }
+        return .success(())
+    }
+
+    /// The archive Sparkle just wrote: the one new file with the enclosure's name.
+    /// Anything else, including an older zip sitting in the same folder, is refused.
+    public static func exactNewFile(before: Set<String>, after: Set<String>, fileName: String) -> String? {
+        let added = after.subtracting(before).filter { URL(fileURLWithPath: $0).lastPathComponent == fileName }
+        guard added.count == 1 else { return nil }
+        return added.first
+    }
+
     public static func rejectionMessage(_ rejection: UpdateRejection) -> String {
         switch rejection {
         case .notHTTPS: return "Update failed: the download was not HTTPS."
@@ -118,8 +165,11 @@ public enum UpdatePolicy {
 
 public enum UpdateInstaller {
     public static func sha256Hex(of data: Data) -> String {
-        // SHA-256 without CryptoKit so tests run everywhere.
-        SHA256.hash(data)
+        #if canImport(CryptoKit)
+        return CryptoKit.SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        #else
+        return SHA256.hash(data)
+        #endif
     }
 
     public static func checksumMatches(file: URL, expectedHex: String) throws -> Bool {
@@ -160,7 +210,8 @@ public enum UpdateInstaller {
     }
 }
 
-/// Compact SHA-256 so the updater tests do not need CryptoKit.
+#if !canImport(CryptoKit)
+/// Linux test fallback. The Mac build uses CryptoKit.
 enum SHA256 {
     static func hash(_ data: Data) -> String {
         var input = [UInt8](data)
@@ -213,3 +264,4 @@ enum SHA256 {
         return state.map { String(format: "%08x", $0) }.joined()
     }
 }
+#endif

@@ -38,7 +38,7 @@ final class PATCoreTests: XCTestCase {
                     ShareWindow(bundleID: "com.google.Chrome", title: "Inbox"),
                 ],
                 frontmostBundleID: "com.google.Chrome",
-                screenWatcherPresent: nil,
+                screenWatcherPresent: false,
                 microphoneInUse: false
             )
         )
@@ -146,7 +146,7 @@ final class PATCoreTests: XCTestCase {
         XCTAssertTrue(presenting.cardsCollapsed)
     }
 
-    func testRingOpensTowardTheMiddleAndStaysOnScreen() {
+    func testRingOpensTowardTheMiddleAndStaysOnScreen() throws {
         let screen = PATRect(x: 0, y: 0, width: 1440, height: 900)
         let ids = ["ask", "look", "presenting", "hide", "settings"]
         let anchor = PATPoint(x: 180, y: 160)
@@ -158,11 +158,11 @@ final class PATCoreTests: XCTestCase {
             margin: 8,
             rightToLeft: false
         )
-        XCTAssertEqual(slots.map(\.id), ids)
+        XCTAssertEqual(slots.first?.id, "ask")
         let safe = screen.insetBy(dx: 8, dy: 8)
         XCTAssertTrue(RingGeometry.fits(slots, in: safe))
-        XCTAssertGreaterThan(slots[2].center.x, anchor.x)
-        XCTAssertGreaterThan(slots[2].center.y, anchor.y)
+        let ask = try XCTUnwrap(slots.first { $0.id == "ask" })
+        XCTAssertEqual(ask.center.y, slots.map(\.center.y).max())
 
         let edge = PATPoint(x: 1380, y: 860)
         let flipped = RingGeometry.layout(
@@ -185,7 +185,178 @@ final class PATCoreTests: XCTestCase {
             margin: 8,
             rightToLeft: true
         )
-        XCTAssertEqual(mirrored.map(\.id), Array(ids.reversed()))
+        XCTAssertEqual(mirrored.map(\.id), ltrIds(slots))
+        let mirroredAsk = try XCTUnwrap(mirrored.first { $0.id == "ask" })
+        XCTAssertEqual(mirroredAsk.center.y, ask.center.y, accuracy: 0.01)
+        XCTAssertEqual(mirroredAsk.center.x, (2 * anchor.x) - ask.center.x, accuracy: 0.01)
+        let look = try XCTUnwrap(slots.first { $0.id == "look" })
+        let mirroredLook = try XCTUnwrap(mirrored.first { $0.id == "look" })
+        XCTAssertEqual(mirroredLook.center.x, (2 * anchor.x) - look.center.x, accuracy: 0.01)
+        let left = PATPoint(x: 160, y: 450)
+        let leftFan = RingGeometry.layout(
+            anchor: left,
+            pebbleRadius: 66,
+            ids: ids,
+            visibleRect: screen,
+            margin: 8,
+            rightToLeft: false
+        )
+        let leftAsk = try XCTUnwrap(leftFan.first { $0.id == "ask" })
+        XCTAssertEqual(leftAsk.center.y, leftFan.map(\.center.y).max())
+        XCTAssertGreaterThan(leftAsk.center.y, left.y)
+        let gap = hypot(leftAsk.center.x - left.x, leftAsk.center.y - left.y)
+        XCTAssertGreaterThanOrEqual(gap, 66 + 28 + 18 - 0.2)
+    }
+
+    private func ltrIds(_ slots: [RingSlot]) -> [String] {
+        slots.map(\.id)
+    }
+
+    func testSharingIsUncertainWhenTheWatcherCannotBeCalled() {
+        let unknown = ScreenShareHeuristic.assess(
+            ShareSnapshot(
+                windows: [],
+                frontmostBundleID: "com.apple.finder",
+                screenWatcherPresent: nil,
+                microphoneInUse: false
+            )
+        )
+        XCTAssertFalse(unknown.concealPebble)
+        XCTAssertTrue(unknown.collapseCards)
+        XCTAssertTrue(unknown.badge)
+        XCTAssertEqual(unknown.explanation, "Screen sharing is uncertain")
+
+        let quiet = ScreenShareHeuristic.assess(
+            ShareSnapshot(
+                windows: [],
+                frontmostBundleID: "com.apple.finder",
+                screenWatcherPresent: false,
+                microphoneInUse: false
+            )
+        )
+        XCTAssertFalse(quiet.badge)
+        XCTAssertFalse(quiet.collapseCards)
+    }
+
+    func testShareToolbarIsDetectedWithoutATitle() {
+        let toolbar = ScreenShareHeuristic.assess(
+            ShareSnapshot(
+                windows: [ShareWindow(bundleID: "us.zoom.xos", title: "", layer: 25)],
+                frontmostBundleID: "us.zoom.xos",
+                screenWatcherPresent: false,
+                microphoneInUse: false
+            )
+        )
+        XCTAssertTrue(toolbar.concealPebble)
+
+        let meeting = ScreenShareHeuristic.assess(
+            ShareSnapshot(
+                windows: [ShareWindow(bundleID: "us.zoom.xos", title: "Zoom Meeting", layer: 0)],
+                frontmostBundleID: "us.zoom.xos",
+                screenWatcherPresent: false,
+                microphoneInUse: false
+            )
+        )
+        XCTAssertFalse(meeting.concealPebble)
+
+        let capture = ScreenShareHeuristic.assess(
+            ShareSnapshot(
+                windows: [ShareWindow(bundleID: "com.apple.screencaptureui", title: "", layer: 0)],
+                frontmostBundleID: "com.apple.screencaptureui",
+                screenWatcherPresent: false,
+                microphoneInUse: false
+            )
+        )
+        XCTAssertTrue(capture.concealPebble)
+    }
+
+    func testBrowserSharingUsesTheWatcherOnly() {
+        let meet = ShareWindow(bundleID: "com.google.Chrome", title: "Meet", layer: 0)
+        let open = ScreenShareHeuristic.assess(
+            ShareSnapshot(
+                windows: [meet],
+                frontmostBundleID: "com.google.Chrome",
+                screenWatcherPresent: false,
+                microphoneInUse: false
+            )
+        )
+        XCTAssertFalse(open.concealPebble)
+        let sharing = ScreenShareHeuristic.assess(
+            ShareSnapshot(
+                windows: [meet],
+                frontmostBundleID: "com.google.Chrome",
+                screenWatcherPresent: true,
+                microphoneInUse: false
+            )
+        )
+        XCTAssertTrue(sharing.concealPebble)
+    }
+
+    func testLookAtScreenStaysClosedWhileCardsAreCollapsed() {
+        for entry in [RingEntry.ring, RingEntry.hotkey, RingEntry.menu] {
+            XCTAssertFalse(RingGate.canOpen(cardsCollapsed: true, concealed: false, entry: entry))
+            XCTAssertTrue(RingGate.canOpen(cardsCollapsed: false, concealed: false, entry: entry))
+        }
+    }
+
+    func testCardArmsOnlyAfterItIsVisibleAndFocused() {
+        var arming = CardArming()
+        let start = Date(timeIntervalSince1970: 10)
+        arming.note(visible: true, focused: false, now: start)
+        XCTAssertTrue(arming.allows(.close, now: start))
+        XCTAssertFalse(arming.allows(.escape, now: start))
+        XCTAssertFalse(arming.allows(.primary, now: start.addingTimeInterval(2)))
+
+        arming.note(visible: true, focused: true, now: start)
+        XCTAssertTrue(arming.allows(.escape, now: start))
+        XCTAssertFalse(arming.allows(.primary, now: start.addingTimeInterval(0.9)))
+        XCTAssertTrue(arming.allows(.primary, now: start.addingTimeInterval(1)))
+
+        arming.note(visible: true, focused: false, now: start.addingTimeInterval(2))
+        XCTAssertFalse(arming.allows(.primary, now: start.addingTimeInterval(3)))
+        XCTAssertFalse(arming.allows(.escape, now: start.addingTimeInterval(3)))
+
+        let regained = start.addingTimeInterval(4)
+        arming.note(visible: true, focused: true, now: regained)
+        XCTAssertFalse(arming.allows(.primary, now: regained.addingTimeInterval(0.9)))
+        XCTAssertTrue(arming.allows(.primary, now: regained.addingTimeInterval(1)))
+        XCTAssertEqual(UpdatePolicy.failureResponse, .dismiss)
+    }
+
+    func testDownloadedFileIsTheOneSparkleJustWrote() throws {
+        let older = "/cache/PersistentDownloads/old/PAT.zip"
+        let fresh = "/cache/PersistentDownloads/token/PAT.zip"
+        let before: Set<String> = [older]
+        let after: Set<String> = [older, fresh, "/cache/PersistentDownloads/token/PAT.app"]
+        XCTAssertEqual(UpdatePolicy.exactNewFile(before: before, after: after, fileName: "PAT.zip"), fresh)
+        XCTAssertNil(UpdatePolicy.exactNewFile(before: before, after: [older, fresh, "/cache/other/PAT.zip"], fileName: "PAT.zip"))
+
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("pat-sha-\(UUID().uuidString)")
+        let bytes = Data("pat-update-bytes".utf8)
+        try bytes.write(to: file)
+        let digest = UpdateInstaller.sha256Hex(of: bytes)
+        if case .failure(let error) = UpdatePolicy.verifyDownloaded(
+            expectedSHA256: digest,
+            actualSHA256: digest,
+            designatedRequirementMatches: true
+        ) {
+            XCTFail("matching download was rejected: \(error)")
+        }
+        guard case .failure(.checksumMismatch) = UpdatePolicy.verifyDownloaded(
+            expectedSHA256: digest,
+            actualSHA256: String(repeating: "ab", count: 32),
+            designatedRequirementMatches: true
+        ) else {
+            return XCTFail("a different hash must be rejected")
+        }
+        guard case .failure(.signatureMismatch) = UpdatePolicy.verifyDownloaded(
+            expectedSHA256: digest,
+            actualSHA256: digest,
+            designatedRequirementMatches: false
+        ) else {
+            return XCTFail("a different designated requirement must be rejected")
+        }
+        try FileManager.default.removeItem(at: file)
     }
 
     func testDragFollowsTheCursorAndAStillClickIsNotADrag() {

@@ -63,6 +63,7 @@ struct PebbleView: View {
     var isCapturing: Bool
     var updatePending: Bool = false
     var look: CGSize = .zero
+    var ringCue: Bool = false
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -87,7 +88,11 @@ struct PebbleView: View {
                 seed(at: context.date)
                 if isCapturing { captureDot }
             }
-            .scaleEffect(x: scale(at: context.date).x, y: scale(at: context.date).y, anchor: .bottom)
+            .scaleEffect(
+                x: (ringCue ? 0.94 : 1) * scale(at: context.date).x,
+                y: (ringCue ? 0.9 : 1) * scale(at: context.date).y,
+                anchor: .bottom
+            )
             .rotationEffect(.degrees(tilt))
             .opacity(state == .sleep ? 0.9 : 1)
         }
@@ -237,6 +242,7 @@ struct PebbleView: View {
     }
 
     private func blinked(at date: Date) -> Bool {
+        if ringCue { return true }
         guard state == .idle, needsClock else { return false }
         let phase = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 6.4)
         return phase > 6.15
@@ -270,10 +276,10 @@ struct PebbleView: View {
             .fill(Clay.seed(scheme))
             .frame(width: 14, height: 14)
             .shadow(
-                color: approval
-                    ? Clay.seed(scheme).opacity(0.9)
-                    : Clay.seed(scheme).opacity(pulse),
-                radius: approval ? 8 : (updatePending ? 12 : 0)
+                color: approval || updatePending
+                    ? Clay.seed(scheme).opacity(approval ? 0.9 : pulse)
+                    : .clear,
+                radius: approval || updatePending ? 8 : 0
             )
             .offset(seedOffset(at: date))
     }
@@ -329,6 +335,8 @@ private struct Expression {
 struct PebbleSliverView: View {
     var isCapturing: Bool
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown = false
 
     var body: some View {
         ZStack(alignment: .trailing) {
@@ -353,6 +361,15 @@ struct PebbleSliverView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .offset(x: shown || reduceMotion ? 0 : 18)
+        .opacity(shown || reduceMotion ? 1 : 0)
+        .onAppear {
+            if reduceMotion {
+                shown = true
+            } else {
+                withAnimation(.easeOut(duration: 0.22)) { shown = true }
+            }
+        }
         .clipped()
         .accessibilityLabel(Text(isCapturing ? "Pebble is hidden and can see the screen" : "Pebble is hidden"))
     }

@@ -4,6 +4,7 @@ import Carbon.HIToolbox
 import CoreVideo
 import PATCore
 import QuartzCore
+import SwiftUI
 
 final class PetController: NSObject, NSMenuDelegate {
     let model = PetModel()
@@ -26,9 +27,12 @@ final class PetController: NSObject, NSMenuDelegate {
     private var pointer: PointerTrack?
     private var glideClock: FrameClock?
     private var glideVelocity = CGVector.zero
+    private var motionVelocity = CGVector.zero
+    private var glideTravel = 0.0
+    private var motionView: NSView?
+    private var preparingRing = false
     private var landing = false
     private var landingElapsed = 0.0
-    private var updateVisibleSince: Date?
     private var armTimer: Timer?
 
     func start() {
@@ -48,9 +52,15 @@ final class PetController: NSObject, NSMenuDelegate {
         }
         let pebbleBox = NSView(frame: .zero)
         pebbleBox.wantsLayer = true
+        let motionView = NSView(frame: .zero)
+        motionView.wantsLayer = true
+        motionView.autoresizingMask = NSView.AutoresizingMask([.width, .height])
+        motionView.layer?.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+        pebbleBox.addSubview(motionView)
+        self.motionView = motionView
         let pebbleHost = NSHostingView(rootView: PebbleChrome(model: model))
         pebbleHost.autoresizingMask = NSView.AutoresizingMask([.width, .height])
-        pebbleBox.addSubview(pebbleHost)
+        motionView.addSubview(pebbleHost)
         let capture = PebbleCaptureView(frame: .zero)
         capture.autoresizingMask = NSView.AutoresizingMask([.width, .height])
         capture.onMouseDown = { [weak self] event in self?.pointerDown(event) }
@@ -67,7 +77,8 @@ final class PetController: NSObject, NSMenuDelegate {
                 onSkip: { [weak self] in self?.skipUpdate() },
                 onRing: { [weak self] id in self?.runRing(id) },
                 onAskSubmit: { [weak self] in self?.submitAsk() },
-                installArmed: false
+                onFocusCard: { [weak self] in self?.focusCard() },
+                onCloseCard: { [weak self] in self?.dismissCard() }
             )
         )
         overlay.accepts = { [weak self] point in
@@ -97,11 +108,42 @@ final class PetController: NSObject, NSMenuDelegate {
             self.model.share = verdict
             self.model.fullscreen = fullscreen
             if !verdict.concealPebble { self.model.showDespiteShare = false }
+            if verdict.concealPebble || verdict.collapseCards || verdict.badge || fullscreen {
+                self.closeRing()
+                self.watchOutside(false)
+            }
+            self.showWelcomeIfNeeded()
             self.applyChrome(force: true)
         }
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(cardFocusChanged),
+            name: NSWindow.didBecomeKeyNotification,
+            object: panel
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(cardFocusChanged),
+            name: NSWindow.didResignKeyNotification,
+            object: panel
+        )
+        let armTimer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
+            self?.refreshArming()
+        }
+        RunLoop.main.add(armTimer, forMode: .common)
+        self.armTimer = armTimer
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(motionSettingChanged),
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: nil
+        )
         monitor.start()
         startUpdates()
         hotKey.onPress = { [weak self] in self?.toggleRing() }
+        hotKey.onFailure = { [weak self] message in
+            self?.model.updateStatus = message
+        }
         hotKey.install()
         showWelcomeIfNeeded()
         showUpdatedNoticeIfNeeded()
@@ -180,16 +222,23 @@ final class PetController: NSObject, NSMenuDelegate {
         updates.setAutomaticChecks(model.automaticUpdateChecks)
     }
 
-    @objc func chooseAskToInstall(_ sender: NSMenuItem) {
-        model.updateInstallMode = .ask
-        updates.installMode = .ask
-        writeSetting("updateInstallMode", UpdateInstallMode.ask.rawValue)
+    @objc func lookAtScreen(_ sender: NSMenuItem) {
+        guard RingGate.canOpen(cardsCollapsed: model.cardsCollapsed, concealed: model.isConcealed, entry: .menu) else { return }
+        model.approval = ApprovalRequest(
+            action: "look at the screen",
+            detail: "PAT will ask before anything leaves this Mac."
+        )
+        model.state = .needsApproval
+        persistState()
+        applyChrome(force: true)
     }
 
-    @objc func chooseAutomaticInstall(_ sender: NSMenuItem) {
-        model.updateInstallMode = .automatic
-        updates.installMode = .automatic
-        writeSetting("updateInstallMode", UpdateInstallMode.automatic.rawValue)
+    @objc func cardFocusChanged() {
+        refreshArming()
+    }
+
+    @objc func motionSettingChanged() {
+        model.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
 
     #if DEBUG
@@ -227,6 +276,7 @@ final class PetController: NSObject, NSMenuDelegate {
     #endif
 
     private func decide(_ decision: ApprovalDecision) {
+        if decision == .allowed, !model.cardArming.allows(.primary, now: Date()) { return }
         guard let request = model.approval else { return }
         guard let store else {
             model.databaseAvailable = false
@@ -285,6 +335,7 @@ final class PetController: NSObject, NSMenuDelegate {
         let speed = hypot(velocity.dx, velocity.dy)
         let tilt = DragMotion.tiltDegrees(horizontalVelocity: Double(velocity.dx), reduceMotion: model.reduceMotion)
         let stretch = DragMotion.stretch(speed: Double(speed), reduceMotion: model.reduceMotion)
+        motionVelocity = velocity
         applyMotion(tilt: tilt, stretch: stretch, lifted: true, squash: 1)
         let maxSpeed = max(speed, 1)
         model.dragLook = CGSize(width: velocity.dx / maxSpeed, height: velocity.dy / maxSpeed)
@@ -307,12 +358,14 @@ final class PetController: NSObject, NSMenuDelegate {
         let speed = hypot(velocity.dx, velocity.dy)
         model.isDragging = false
         model.dragLook = .zero
-        if DragMotion.shouldGlide(speed: Double(speed), reduceMotion: model.reduceMotion) {
+        let moved = Double(distance) >= DragMotion.clickDistance
+        if moved, DragMotion.shouldGlide(speed: Double(speed), reduceMotion: model.reduceMotion) {
             glideVelocity = velocity
+            glideTravel = 0
             startGlide()
             return
         }
-        finishDrag(landing: true)
+        finishDrag(landing: moved)
     }
 
     private func handleClick() {
@@ -360,7 +413,8 @@ final class PetController: NSObject, NSMenuDelegate {
 
     private func finishDrag(landing: Bool) {
         guard let panel else { return }
-        let screen = self.screen(containing: panel.frame) ?? NSScreen.main
+        let center = NSPoint(x: panel.frame.midX, y: panel.frame.midY)
+        let screen = NSScreen.screens.first { $0.frame.contains(center) } ?? self.screen(containing: panel.frame) ?? NSScreen.main
         let visible = screen?.visibleFrame ?? panel.frame
         let snapped = DragMotion.snap(
             origin: PATPoint(x: Double(panel.frame.origin.x), y: Double(panel.frame.origin.y)),
@@ -405,10 +459,11 @@ final class PetController: NSObject, NSMenuDelegate {
             dt: dt
         )
         glideVelocity = CGVector(dx: step.velocity.dx, dy: step.velocity.dy)
+        glideTravel += hypot(step.delta.dx, step.delta.dy)
         let origin = NSPoint(x: panel.frame.origin.x + step.delta.dx, y: panel.frame.origin.y + step.delta.dy)
         move(to: NSPoint(x: origin.x + pointerGrabX, y: origin.y + pointerGrabY), grab: PATPoint(x: pointerGrabX, y: pointerGrabY))
         let speed = hypot(glideVelocity.dx, glideVelocity.dy)
-        if speed < 40 {
+        if speed < 40 || glideTravel >= DragMotion.maxGlideDistance {
             stopGlide()
             finishDrag(landing: true)
         }
@@ -444,14 +499,21 @@ final class PetController: NSObject, NSMenuDelegate {
     }
 
     private func applyMotion(tilt: Double, stretch: Double, lifted: Bool, squash: Double) {
-        guard let layer = pebbleBox?.layer else { return }
+        guard let layer = motionView?.layer else { return }
         let lift: CGFloat = lifted ? 1.05 : 1
+        let angle = atan2(motionVelocity.dy, motionVelocity.dx)
         var transform = CATransform3DIdentity
         transform.m34 = -1.0 / 400.0
+        transform = CATransform3DRotate(transform, angle, 0, 0, 1)
         transform = CATransform3DScale(transform, lift * CGFloat(1 + stretch), lift * CGFloat(squash), 1)
+        transform = CATransform3DRotate(transform, -angle, 0, 0, 1)
         transform = CATransform3DRotate(transform, CGFloat(tilt) * .pi / 180, 0, 0, 1)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+        if let motionView {
+            layer.position = CGPoint(x: motionView.bounds.midX, y: motionView.bounds.midY)
+        }
         layer.transform = transform
         layer.shadowOpacity = lifted ? 0.28 : 0
         layer.shadowRadius = lifted ? 18 : 0
@@ -462,9 +524,10 @@ final class PetController: NSObject, NSMenuDelegate {
     private func clearMotion() {
         stopGlide()
         model.dragLook = .zero
-        if let layer = pebbleBox?.layer {
+        if let layer = motionView?.layer {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
+            layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
             layer.transform = CATransform3DIdentity
             layer.shadowOpacity = 0
             CATransaction.commit()
@@ -473,34 +536,48 @@ final class PetController: NSObject, NSMenuDelegate {
     }
 
     private func velocity(from samples: [(TimeInterval, NSPoint)]) -> CGVector {
-        guard let last = samples.last, let first = samples.first, last.0 > first.0 else { return .zero }
+        guard let last = samples.last else { return .zero }
+        let recent = samples.filter { last.0 - $0.0 <= 0.08 }
+        guard let first = recent.first, last.0 > first.0 else { return .zero }
         let dt = last.0 - first.0
         return CGVector(dx: (last.1.x - first.1.x) / dt, dy: (last.1.y - first.1.y) / dt)
     }
 
     private func openRing() {
-        guard !model.isConcealed, model.state != .hidden else { return }
-        if model.showsApprovalCard || model.updateOffer != nil && model.showsUpdateCard {
-            panel?.makeKey()
+        guard model.state != .hidden else { return }
+        guard RingGate.canOpen(cardsCollapsed: model.cardsCollapsed, concealed: model.isConcealed, entry: .ring) else { return }
+        if model.showsApprovalCard || model.showsUpdateCard {
+            focusCard()
             return
         }
         model.askOpen = false
         let hebrew = Locale.preferredLanguages.first?.hasPrefix("he") == true
         let ids: [(String, String, String)] = [
-            ("ask", hebrew ? "שאלו" : "Ask", "sparkles"),
-            ("look", hebrew ? "הסתכלו על המסך" : "Look at screen", "eye"),
-            ("presenting", hebrew ? "מציג" : "Presenting", "person.wave.2"),
+            ("ask", hebrew ? "שאל" : "Ask", "sparkles"),
+            ("look", hebrew ? "הסתכל על המסך" : "Look at screen", "eye"),
+            ("presenting", hebrew ? "הצג" : "Presenting", "person.wave.2"),
             ("hide", hebrew ? "הסתר" : "Hide", "eye.slash"),
             ("settings", hebrew ? "הגדרות" : "Settings", "gearshape"),
         ]
         let opens = Int(readSetting("ringOpens") ?? "0") ?? 0
         model.ringShowsLabels = opens < 3
         writeSetting("ringOpens", String(opens + 1))
-        model.ringOpen = true
         model.ringSelection = 0
+        model.ringOpen = false
+        preparingRing = true
         applyChrome(force: true)
         layoutRing(ids)
-        panel?.makeKey()
+        preparingRing = false
+        if !model.reduceMotion { model.ringCue = true }
+        DispatchQueue.main.async { [weak self] in
+            self?.model.ringOpen = true
+            self?.panel?.makeKey()
+        }
+        if !model.reduceMotion {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
+                self?.model.ringCue = false
+            }
+        }
         watchOutside(true)
     }
 
@@ -536,15 +613,20 @@ final class PetController: NSObject, NSMenuDelegate {
     }
 
     private func closeRing() {
-        guard model.ringOpen || model.askOpen else { return }
-        model.ringOpen = false
-        model.ringButtons = []
-        model.askOpen = false
         watchOutside(false)
-        applyChrome(force: true)
+        guard model.ringOpen || model.askOpen || !model.ringButtons.isEmpty else { return }
+        model.ringOpen = false
+        model.askOpen = false
+        let delay = model.reduceMotion ? 0.15 : 0.12
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, !self.model.ringOpen else { return }
+            self.model.ringButtons = []
+            self.applyChrome(force: true)
+        }
     }
 
     private func toggleRing() {
+        guard RingGate.canOpen(cardsCollapsed: model.cardsCollapsed, concealed: model.isConcealed, entry: .hotkey) else { return }
         if model.ringOpen { closeRing() } else { openRing() }
     }
 
@@ -596,6 +678,9 @@ final class PetController: NSObject, NSMenuDelegate {
     }
 
     private func handleKey(_ event: NSEvent) -> Bool {
+        if model.showsApprovalCard || model.showsUpdateCard {
+            return handleCardKey(event)
+        }
         if event.keyCode == 53 {
             if model.ringOpen || model.askOpen {
                 closeRing()
@@ -604,12 +689,19 @@ final class PetController: NSObject, NSMenuDelegate {
             return false
         }
         guard model.ringOpen else { return false }
+        let hebrew = Locale.preferredLanguages.first?.hasPrefix("he") == true
         switch event.keyCode {
-        case 123, 125: // left, down
-            model.ringSelection = max(0, model.ringSelection - 1)
+        case 123: // left
+            shiftRing(hebrew ? 1 : -1)
             return true
-        case 124, 126:
-            model.ringSelection = min(model.ringButtons.count - 1, model.ringSelection + 1)
+        case 125:
+            shiftRing(-1)
+            return true
+        case 124: // right
+            shiftRing(hebrew ? -1 : 1)
+            return true
+        case 126:
+            shiftRing(1)
             return true
         case 36, 76:
             if model.ringButtons.indices.contains(model.ringSelection) {
@@ -627,6 +719,56 @@ final class PetController: NSObject, NSMenuDelegate {
         }
     }
 
+    private func shiftRing(_ delta: Int) {
+        guard !model.ringButtons.isEmpty else { return }
+        let count = model.ringButtons.count
+        model.ringSelection = (model.ringSelection + delta + count) % count
+    }
+
+    private func handleCardKey(_ event: NSEvent) -> Bool {
+        let now = Date()
+        if event.keyCode == 53 {
+            if model.cardArming.allows(.escape, now: now) { dismissCard() }
+            return true
+        }
+        let letter = event.charactersIgnoringModifiers?.lowercased()
+        let isReturn = event.keyCode == 36 || event.keyCode == 76
+        if isReturn || letter == "e" {
+            if model.cardArming.allows(.primary, now: now) { confirmCard() }
+            return true
+        }
+        return false
+    }
+
+    private func focusCard() {
+        panel?.makeKey()
+        refreshArming()
+    }
+
+    private func dismissCard() {
+        if model.showsUpdateCard {
+            laterUpdate()
+        } else if model.showsApprovalCard {
+            decide(ApprovalDecision.denied)
+        }
+    }
+
+    private func confirmCard() {
+        if model.showsUpdateCard {
+            installUpdate()
+        } else if model.showsApprovalCard {
+            decide(ApprovalDecision.allowed)
+        }
+    }
+
+    private func refreshArming() {
+        let visible = model.showsApprovalCard || model.showsUpdateCard
+        let focused = (panel?.isKeyWindow == true) && visible
+        var arming = model.cardArming
+        arming.note(visible: visible, focused: focused, now: Date())
+        if arming != model.cardArming { model.cardArming = arming }
+    }
+
     private func watchOutside(_ on: Bool) {
         if let outsideMonitor {
             NSEvent.removeMonitor(outsideMonitor)
@@ -641,7 +783,6 @@ final class PetController: NSObject, NSMenuDelegate {
     private func startUpdates() {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.1"
         updates.currentVersion = version
-        updates.installMode = model.updateInstallMode
         updates.setAutomaticChecks(model.automaticUpdateChecks)
         updates.isQuiet = { [weak self] in
             guard let self else { return false }
@@ -668,7 +809,7 @@ final class PetController: NSObject, NSMenuDelegate {
                 self.refreshIcon()
                 return
             }
-            self.armUpdateCard()
+            self.refreshArming()
             self.applyChrome(force: true)
         }
         updates.onClearOffer = { [weak self] in
@@ -687,10 +828,9 @@ final class PetController: NSObject, NSMenuDelegate {
     }
 
     private func installUpdate() {
-        guard let since = updateVisibleSince, UpdatePolicy.installArmed(visibleSince: since, now: Date()) else { return }
+        guard model.cardArming.allows(.primary, now: Date()) else { return }
         model.updateUserInitiated = false
         model.updateSnoozed = true
-        refreshUpdateCard()
         updates.chooseInstall()
         applyChrome(force: true)
     }
@@ -716,45 +856,6 @@ final class PetController: NSObject, NSMenuDelegate {
         applyChrome(force: true)
     }
 
-    private func armUpdateCard() {
-        updateVisibleSince = nil
-        armTimer?.invalidate()
-        refreshUpdateCard()
-        armTimer = Timer(timeInterval: 0.2, repeats: true) { [weak self] timer in
-            guard let self else { return }
-            if self.model.showsUpdateCard {
-                if self.updateVisibleSince == nil { self.updateVisibleSince = Date() }
-            } else {
-                self.updateVisibleSince = nil
-            }
-            self.refreshUpdateCard()
-            if let since = self.updateVisibleSince, UpdatePolicy.installArmed(visibleSince: since, now: Date()) {
-                timer.invalidate()
-            }
-        }
-        if let armTimer { RunLoop.main.add(armTimer, forMode: .common) }
-    }
-
-    private func refreshUpdateCard() {
-        let armed: Bool
-        if let since = updateVisibleSince {
-            armed = UpdatePolicy.installArmed(visibleSince: since, now: Date())
-        } else {
-            armed = false
-        }
-        overlay?.rootView = PetChromeView(
-            model: model,
-            onAllow: { [weak self] in self?.decide(ApprovalDecision.allowed) },
-            onDeny: { [weak self] in self?.decide(ApprovalDecision.denied) },
-            onInstall: { [weak self] in self?.installUpdate() },
-            onLater: { [weak self] in self?.laterUpdate() },
-            onSkip: { [weak self] in self?.skipUpdate() },
-            onRing: { [weak self] id in self?.runRing(id) },
-            onAskSubmit: { [weak self] in self?.submitAsk() },
-            installArmed: armed
-        )
-    }
-
     private func writeUpdatedFlag(_ version: String) {
         let url = PetPaths.applicationSupportDirectory().appendingPathComponent("updated-to")
         try? version.write(to: url, atomically: true, encoding: .utf8)
@@ -762,8 +863,9 @@ final class PetController: NSObject, NSMenuDelegate {
 
     private func showWelcomeIfNeeded() {
         guard readSetting("welcomed") != "1" else { return }
+        guard !model.isConcealed, !model.cardsCollapsed else { return }
         let hebrew = Locale.preferredLanguages.first?.hasPrefix("he") == true
-        model.welcomeText = hebrew ? "היי, אני פבל." : "Hi, I'm Pebble."
+        model.welcomeText = hebrew ? "היי, אני PAT." : "Hi, I'm PAT."
         writeSetting("welcomed", "1")
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
             self?.model.welcomeText = nil
@@ -774,7 +876,8 @@ final class PetController: NSObject, NSMenuDelegate {
         let url = PetPaths.applicationSupportDirectory().appendingPathComponent("updated-to")
         guard let version = try? String(contentsOf: url, encoding: .utf8), !version.isEmpty else { return }
         try? FileManager.default.removeItem(at: url)
-        model.updatedNotice = "Updated to v\(version)"
+        let hebrew = Locale.preferredLanguages.first?.hasPrefix("he") == true
+        model.updatedNotice = hebrew ? "עודכן ל־v\(version)" : "Updated to v\(version)"
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
             self?.model.updatedNotice = nil
         }
@@ -791,9 +894,6 @@ final class PetController: NSObject, NSMenuDelegate {
             }
             if let value = try? opened.setting("presenting") {
                 model.presenting = value == "1"
-            }
-            if let value = try? opened.setting("updateInstallMode"), let mode = UpdateInstallMode(rawValue: value) {
-                model.updateInstallMode = mode
             }
             if let value = try? opened.setting("automaticUpdateChecks") {
                 model.automaticUpdateChecks = value != "0"
@@ -852,14 +952,14 @@ final class PetController: NSObject, NSMenuDelegate {
         }
         layoutPebble()
         refreshIcon()
-        refreshUpdateCard()
+        refreshArming()
     }
 
     private var windowSize: NSSize {
         PetLayout.windowSize(
             showsCard: model.showsApprovalCard,
             showsUpdate: model.showsUpdateCard,
-            ring: model.ringOpen
+            ring: model.ringOpen || !model.ringButtons.isEmpty || preparingRing
         )
     }
 
@@ -871,7 +971,7 @@ final class PetController: NSObject, NSMenuDelegate {
 
     private func layoutPebble() {
         guard let panel, let pebbleBox else { return }
-        let ring = model.ringOpen && chrome == .pet
+        let ring = (model.ringOpen || preparingRing || !model.ringButtons.isEmpty) && chrome == .pet
         if model.state == .hidden && !model.isConcealed {
             pebbleBox.frame = panel.contentView?.bounds ?? .zero
         } else {
@@ -882,7 +982,7 @@ final class PetController: NSObject, NSMenuDelegate {
 
     private func hit(_ point: NSPoint) -> Bool {
         guard let panel, !model.isConcealed else { return false }
-        if model.ringOpen || model.state == .hidden { return true }
+        if model.ringOpen || !model.ringButtons.isEmpty || model.state == .hidden { return true }
         if model.showsUpdateCard, PetLayout.cardFrame(window: panel.frame.size, update: true).contains(point) {
             return true
         }
@@ -920,12 +1020,19 @@ final class PetController: NSObject, NSMenuDelegate {
         if case .pet = previous, let panel, panel.isVisible {
             let old = panel.frame
             let oldPebble = PetLayout.pebbleFrame(window: old.size, ring: appliedRing(previous))
-            let newPebble = PetLayout.pebbleFrame(window: size, ring: model.ringOpen)
+            let newPebble = PetLayout.pebbleFrame(
+            window: size,
+            ring: model.ringOpen || preparingRing || !model.ringButtons.isEmpty
+        )
             let origin = NSPoint(
                 x: old.minX + oldPebble.midX - newPebble.midX,
                 y: old.minY + oldPebble.midY - newPebble.midY
             )
             if isOnScreen(NSRect(origin: origin, size: size)) { return origin }
+        }
+        let screen = self.screen(containing: NSRect(origin: defaultOrigin(size), size: size))
+        if let saved = savedOrigin(on: screen), isOnScreen(NSRect(origin: saved, size: size)) {
+            return saved
         }
         if let restingOrigin, isOnScreen(NSRect(origin: restingOrigin, size: size)) {
             return restingOrigin
@@ -1005,6 +1112,15 @@ final class PetController: NSObject, NSMenuDelegate {
         writeSetting("origin.\(key).y", String(Double(origin.y)))
     }
 
+    private func savedOrigin(on screen: NSScreen?) -> NSPoint? {
+        let key = displayKey(screen)
+        guard let rawX = readSetting("origin.\(key).x"),
+              let rawY = readSetting("origin.\(key).y"),
+              let x = Double(rawX),
+              let y = Double(rawY) else { return nil }
+        return NSPoint(x: x, y: y)
+    }
+
     private func displayKey(_ screen: NSScreen?) -> String {
         let number = screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
         return number?.stringValue ?? "main"
@@ -1040,11 +1156,25 @@ private enum Chrome: Equatable {
     case pet
 }
 
+private final class FrameClockBox {
+    weak var clock: FrameClock?
+}
+
 private final class FrameClock: NSObject {
     private var link: Any?
     private var cv: CVDisplayLink?
+    private let box = FrameClockBox()
     var onFrame: ((Double) -> Void)?
     private var last = CACurrentMediaTime()
+
+    override init() {
+        super.init()
+        box.clock = self
+    }
+
+    deinit {
+        stop()
+    }
 
     func start(on window: NSWindow) {
         stop()
@@ -1074,7 +1204,7 @@ private final class FrameClock: NSObject {
         tick()
     }
 
-    private func tick() {
+    fileprivate func tick() {
         let now = CACurrentMediaTime()
         let dt = min(0.05, max(0, now - last))
         last = now
@@ -1084,10 +1214,11 @@ private final class FrameClock: NSObject {
     private func startLegacy() {
         var link: CVDisplayLink?
         guard CVDisplayLinkCreateWithActiveCGDisplays(&link) == kCVReturnSuccess, let link else { return }
-        let opaque = Unmanaged.passUnretained(self).toOpaque()
+        let opaque = Unmanaged.passUnretained(box).toOpaque()
         CVDisplayLinkSetOutputCallback(link, { _, _, _, _, _, user in
             guard let user else { return kCVReturnSuccess }
-            let clock = Unmanaged<FrameClock>.fromOpaque(user).takeUnretainedValue()
+            let box = Unmanaged<FrameClockBox>.fromOpaque(user).takeUnretainedValue()
+            guard let clock = box.clock else { return kCVReturnSuccess }
             DispatchQueue.main.async { clock.tick() }
             return kCVReturnSuccess
         }, opaque)
@@ -1100,6 +1231,7 @@ private final class RingHotKey {
     private var hotKey: EventHotKeyRef?
     private var handler: EventHandlerRef?
     var onPress: (() -> Void)?
+    var onFailure: ((String) -> Void)?
 
     func install() {
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
@@ -1109,7 +1241,7 @@ private final class RingHotKey {
             return noErr
         }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), &handler)
         let identity = EventHotKeyID(signature: OSType(0x50415431), id: 1)
-        RegisterEventHotKey(
+        let status = RegisterEventHotKey(
             UInt32(kVK_ANSI_P),
             UInt32(controlKey | optionKey),
             identity,
@@ -1117,6 +1249,9 @@ private final class RingHotKey {
             0,
             &hotKey
         )
+        if status != noErr {
+            onFailure?("The ring hotkey could not be registered (\(status)).")
+        }
     }
 }
 

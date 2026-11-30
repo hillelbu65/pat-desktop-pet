@@ -9,6 +9,8 @@ public enum DragMotion {
     public static let clickDistance: Double = 4
     public static let clickMaxDuration: TimeInterval = 0.3
     public static let glideSpeed: Double = 800
+    /// The throw itself stays well under 750 points.
+    public static let maxGlideDistance: Double = 420
     public static let edgeSnap: Double = 24
     public static let maxTiltDegrees: Double = 8
     public static let maxStretch: Double = 0.06
