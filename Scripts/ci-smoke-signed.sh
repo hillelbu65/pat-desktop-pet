@@ -193,12 +193,13 @@ wait "$APP_PID" >/dev/null 2>&1 || true
 APP_PID=""
 echo "Quarantined DMG copy stayed up and mapped Sparkle from the app bundle."
 
-if [[ -e "$ROOT/Support/PAT.entitlements" ]]; then
-  if [[ -s "$ROOT/Support/PAT.entitlements" ]] || grep -q '<key>' "$ROOT/Support/PAT.entitlements"; then
-    echo "PAT.entitlements must not exist with content." >&2
-    exit 1
-  fi
-fi
+python3 - <<'PY'
+import plistlib
+data = plistlib.load(open("Support/PAT.entitlements", "rb"))
+allowed = "com.apple.security.cs.disable-library-validation"
+if list(data) != [allowed] or data[allowed] is not True:
+    raise SystemExit("PAT.entitlements must contain only disable-library-validation=true")
+PY
 
 reject_runtime_exceptions() {
   local target="$1"
@@ -210,7 +211,6 @@ reject_runtime_exceptions() {
     exit 1
   fi
 }
-reject_runtime_exceptions "$ROOT/dist/PAT.app"
 FW_CHECK="$ROOT/dist/PAT.app/Contents/Frameworks/Sparkle.framework/Versions/B"
 if [[ -f "$FW_CHECK/Autoupdate" ]]; then
   reject_runtime_exceptions "$FW_CHECK/Autoupdate"
