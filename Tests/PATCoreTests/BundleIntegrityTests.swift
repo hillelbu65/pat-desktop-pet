@@ -32,10 +32,24 @@ final class BundleIntegrityTests: XCTestCase {
         let key = work.appendingPathComponent("key.pem")
         let cert = work.appendingPathComponent("cert.pem")
         let p12 = work.appendingPathComponent("cert.p12")
+        let config = work.appendingPathComponent("cert.cfg")
+        try """
+        [ req ]
+        distinguished_name = req_distinguished_name
+        x509_extensions = v3_codesign
+        prompt = no
+        [ req_distinguished_name ]
+        CN = \(identity)
+        [ v3_codesign ]
+        basicConstraints = critical,CA:FALSE
+        keyUsage = critical,digitalSignature
+        extendedKeyUsage = critical,codeSigning
+        subjectKeyIdentifier = hash
+        """.write(to: config, atomically: true, encoding: .utf8)
         try run([
             "/usr/bin/openssl", "req", "-x509", "-newkey", "rsa:2048",
             "-keyout", key.path, "-out", cert.path, "-days", "1", "-nodes",
-            "-subj", "/CN=\(identity)",
+            "-config", config.path, "-extensions", "v3_codesign",
         ])
         try run([
             "/usr/bin/openssl", "pkcs12", "-export",
@@ -51,6 +65,14 @@ final class BundleIntegrityTests: XCTestCase {
             "/usr/bin/security", "set-key-partition-list",
             "-S", "apple-tool:,apple:,codesign:", "-s", "-k", password, keychain.path,
         ])
+        let listed = try run(["/usr/bin/security", "list-keychains", "-d", "user"])
+        var search = [keychain.path]
+        for line in listed.split(whereSeparator: \.isNewline) {
+            let path = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+            if !path.isEmpty { search.append(path) }
+        }
+        try run(["/usr/bin/security", "list-keychains", "-d", "user", "-s"] + search)
         let found = try run(["/usr/bin/security", "find-certificate", "-c", identity, "-Z", keychain.path])
         let leaf = found
             .split(whereSeparator: \.isNewline)
