@@ -1,0 +1,17 @@
+.DS_Store
+.build/
+.swiftpm/
+Packages/
+xcuserdata/
+*.xcuserstate
+DerivedData/
+*.xcodeproj/**/xcuserdata/
+*.xcworkspace/**/xcuserdata/
+dist/
+*.dSYM
+*.app
+*.p12
+*.pem
+*.key
+pat-dev.cfg
+.idea/

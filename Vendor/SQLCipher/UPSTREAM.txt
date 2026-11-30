@@ -1,0 +1,9 @@
+SQLCipher 4.20.0
+SQLite baseline 3.54.1
+https://github.com/sqlcipher/sqlcipher/releases/tag/v4.20.0
+
+sqlite3.c and sqlite3.h are the SQLCipher amalgamation. PAT compiles them
+as one translation unit with the codec turned on. The build does not
+download SQLCipher and does not shell out to it.
+
+License: LICENSE.md in this directory, and THIRD_PARTY_NOTICES.md.
