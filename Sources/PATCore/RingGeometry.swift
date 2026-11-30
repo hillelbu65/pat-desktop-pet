@@ -112,8 +112,13 @@ public enum RingEntry: Equatable, Sendable {
 
 /// Sharing collapses cards. Nothing that can look at the screen may open then.
 public enum RingGate {
-    public static func canOpen(cardsCollapsed: Bool, concealed: Bool, entry: RingEntry) -> Bool {
+    public static func canOpen(
+        cardsCollapsed: Bool,
+        concealed: Bool,
+        actionsLocked: Bool = false,
+        entry: RingEntry
+    ) -> Bool {
         _ = entry
-        return !cardsCollapsed && !concealed
+        return !cardsCollapsed && !concealed && !actionsLocked
     }
 }

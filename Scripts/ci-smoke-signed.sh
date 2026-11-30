@@ -212,18 +212,49 @@ reject_runtime_exceptions() {
   fi
 }
 FW_CHECK="$ROOT/dist/PAT.app/Contents/Frameworks/Sparkle.framework/Versions/B"
+require_runtime() {
+  local target="$1"
+  local line
+  line="$(codesign -d --verbose=4 "$target" 2>&1 | awk '/flags=/ { print; exit }')"
+  if ! printf '%s\n' "$line" | grep -F '(runtime)' >/dev/null; then
+    echo "Hardened Runtime is off on $target" >&2
+    printf '%s\n' "$line" >&2
+    exit 1
+  fi
+}
+require_runtime "$ROOT/dist/PAT.app"
+require_runtime "$ROOT/dist/PAT.app/Contents/Frameworks/Sparkle.framework"
+if [[ -f "$FW_CHECK/Sparkle" ]]; then
+  require_runtime "$FW_CHECK/Sparkle"
+  reject_runtime_exceptions "$FW_CHECK/Sparkle"
+fi
 if [[ -f "$FW_CHECK/Autoupdate" ]]; then
+  require_runtime "$FW_CHECK/Autoupdate"
   reject_runtime_exceptions "$FW_CHECK/Autoupdate"
 fi
 if [[ -d "$FW_CHECK/Updater.app" ]]; then
+  require_runtime "$FW_CHECK/Updater.app"
   reject_runtime_exceptions "$FW_CHECK/Updater.app"
 fi
+if [[ -f "$FW_CHECK/Updater.app/Contents/MacOS/Updater" ]]; then
+  require_runtime "$FW_CHECK/Updater.app/Contents/MacOS/Updater"
+  reject_runtime_exceptions "$FW_CHECK/Updater.app/Contents/MacOS/Updater"
+fi
 if [[ -d "$FW_CHECK/XPCServices/Downloader.xpc" ]]; then
+  require_runtime "$FW_CHECK/XPCServices/Downloader.xpc"
   reject_runtime_exceptions "$FW_CHECK/XPCServices/Downloader.xpc"
 fi
-if ! codesign -d --verbose=4 "$ROOT/dist/PAT.app" 2>&1 | grep -F 'runtime' >/dev/null; then
-  echo "Hardened Runtime is not enabled on PAT.app." >&2
-  exit 1
+if [[ -f "$FW_CHECK/XPCServices/Downloader.xpc/Contents/MacOS/Downloader" ]]; then
+  require_runtime "$FW_CHECK/XPCServices/Downloader.xpc/Contents/MacOS/Downloader"
+  reject_runtime_exceptions "$FW_CHECK/XPCServices/Downloader.xpc/Contents/MacOS/Downloader"
+fi
+if [[ -d "$FW_CHECK/XPCServices/Installer.xpc" ]]; then
+  require_runtime "$FW_CHECK/XPCServices/Installer.xpc"
+  reject_runtime_exceptions "$FW_CHECK/XPCServices/Installer.xpc"
+fi
+if [[ -f "$FW_CHECK/XPCServices/Installer.xpc/Contents/MacOS/Installer" ]]; then
+  require_runtime "$FW_CHECK/XPCServices/Installer.xpc/Contents/MacOS/Installer"
+  reject_runtime_exceptions "$FW_CHECK/XPCServices/Installer.xpc/Contents/MacOS/Installer"
 fi
 
 # Not the release build. The release build uses only --options runtime, and

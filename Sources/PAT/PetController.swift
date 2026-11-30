@@ -36,6 +36,7 @@ final class PetController: NSObject, NSMenuDelegate {
     private var armTimer: Timer?
 
     func start() {
+        model.bundleSealed = BundleIntegrity.currentBundleAllowsActions()
         openDatabase()
         model.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let panel = OverlayPanel(contentRect: NSRect(origin: .zero, size: PetLayout.windowSize(showsCard: false)))
@@ -80,7 +81,8 @@ final class PetController: NSObject, NSMenuDelegate {
                 onFocusCard: { [weak self] in self?.focusCard() },
                 onCloseCard: { [weak self] in self?.dismissCard() },
                 onOpenLimited: { [weak self] in self?.openLimitedCard() },
-                onShowDetails: { [weak self] in self?.revealCardDetails() }
+                onShowDetails: { [weak self] in self?.revealCardDetails() },
+                onOpenSettings: { [weak self] in self?.openPrivacySettings() }
             )
         )
         overlay.accepts = { [weak self] point in
@@ -139,13 +141,19 @@ final class PetController: NSObject, NSMenuDelegate {
             object: nil
         )
         monitor.start()
-        startUpdates()
+        if model.bundleSealed {
+            startUpdates()
+        } else {
+            model.automaticUpdateChecks = false
+            updates.setAutomaticChecks(false)
+        }
         hotKey.onPress = { [weak self] in self?.toggleRing() }
         hotKey.onFailure = { [weak self] message in
             self?.model.updateStatus = message
         }
         hotKey.install()
         showWelcomeIfNeeded()
+        showPermissionNoticeIfNeeded()
         showUpdatedNoticeIfNeeded()
         applyChrome(force: true)
     }
@@ -211,19 +219,21 @@ final class PetController: NSObject, NSMenuDelegate {
     }
 
     @objc func checkForUpdates(_ sender: NSMenuItem) {
+        guard model.bundleSealed else { return }
         model.updateUserInitiated = true
         model.updateStatus = nil
         updates.checkNow()
     }
 
     @objc func toggleAutomaticChecks(_ sender: NSMenuItem) {
+        guard model.bundleSealed else { return }
         model.automaticUpdateChecks.toggle()
         writeSetting("automaticUpdateChecks", model.automaticUpdateChecks ? "1" : "0")
         updates.setAutomaticChecks(model.automaticUpdateChecks)
     }
 
     @objc func lookAtScreen(_ sender: NSMenuItem) {
-        guard RingGate.canOpen(cardsCollapsed: model.cardsCollapsed, concealed: model.isConcealed, entry: .menu) else { return }
+        guard RingGate.canOpen(cardsCollapsed: model.cardsCollapsed, concealed: model.isConcealed, actionsLocked: !model.bundleSealed, entry: .menu) else { return }
         model.approval = ApprovalRequest(
             action: "look at the screen",
             detail: "PAT will ask before anything leaves this Mac."
@@ -545,7 +555,7 @@ final class PetController: NSObject, NSMenuDelegate {
 
     private func openRing() {
         guard model.state != .hidden else { return }
-        guard RingGate.canOpen(cardsCollapsed: model.cardsCollapsed, concealed: model.isConcealed, entry: .ring) else { return }
+        guard RingGate.canOpen(cardsCollapsed: model.cardsCollapsed, concealed: model.isConcealed, actionsLocked: !model.bundleSealed, entry: .ring) else { return }
         if model.showsApprovalCard || model.showsUpdateCard {
             focusCard()
             return
@@ -626,11 +636,12 @@ final class PetController: NSObject, NSMenuDelegate {
     }
 
     private func toggleRing() {
-        guard RingGate.canOpen(cardsCollapsed: model.cardsCollapsed, concealed: model.isConcealed, entry: .hotkey) else { return }
+        guard RingGate.canOpen(cardsCollapsed: model.cardsCollapsed, concealed: model.isConcealed, actionsLocked: !model.bundleSealed, entry: .hotkey) else { return }
         if model.ringOpen { closeRing() } else { openRing() }
     }
 
     private func runRing(_ id: String) {
+        guard model.bundleSealed else { return }
         switch id {
         case "ask":
             model.askOpen = true
@@ -661,6 +672,7 @@ final class PetController: NSObject, NSMenuDelegate {
     }
 
     private func submitAsk() {
+        guard model.bundleSealed else { return }
         model.askText = ""
         model.askOpen = false
         model.state = .listening
@@ -916,6 +928,28 @@ final class PetController: NSObject, NSMenuDelegate {
         try? version.write(to: url, atomically: true, encoding: .utf8)
     }
 
+    private func openPrivacySettings() {
+        let urls = [
+            "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility",
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+        ]
+        for text in urls {
+            guard let url = URL(string: text) else { continue }
+            if NSWorkspace.shared.open(url) {
+                writeSetting("newSignatureNotice", "1")
+                model.showPermissionNotice = false
+                applyChrome(force: true)
+                return
+            }
+        }
+    }
+
+    private func showPermissionNoticeIfNeeded() {
+        guard model.bundleSealed else { return }
+        guard readSetting("newSignatureNotice") != "1" else { return }
+        model.showPermissionNotice = true
+    }
+
     private func showWelcomeIfNeeded() {
         guard readSetting("welcomed") != "1" else { return }
         guard !model.isConcealed, !model.cardsCollapsed else { return }
@@ -1012,13 +1046,14 @@ final class PetController: NSObject, NSMenuDelegate {
 
     private var windowSize: NSSize {
         PetLayout.windowSize(
-            showsCard: model.showsApprovalCard,
+            showsCard: model.showsApprovalCard || model.showsSignatureCard || model.showPermissionNotice,
             showsUpdate: model.showsUpdateCard,
             ring: model.ringOpen || !model.ringButtons.isEmpty || preparingRing
         )
     }
 
     private var chrome: Chrome {
+        if !model.bundleSealed { return .pet }
         if model.isConcealed { return .concealed }
         if model.state == .hidden { return .sliver }
         return .pet
@@ -1041,6 +1076,10 @@ final class PetController: NSObject, NSMenuDelegate {
         if model.showsUpdateCard, PetLayout.cardFrame(window: panel.frame.size, update: true).contains(point) {
             return true
         }
+        if model.showsSignatureCard || model.showPermissionNotice,
+           PetLayout.cardFrame(window: panel.frame.size).contains(point) {
+            return true
+        }
         if model.askOpen || model.welcomeText != nil || model.updatedNotice != nil {
             let band = NSRect(
                 x: 0,
@@ -1055,7 +1094,8 @@ final class PetController: NSObject, NSMenuDelegate {
 
     private func overlayAccepts(_ point: NSPoint) -> Bool {
         guard let panel else { return false }
-        if model.showsApprovalCard, PetLayout.cardFrame(window: panel.frame.size).contains(point) { return true }
+        if model.showsApprovalCard || model.showsSignatureCard || model.showPermissionNotice,
+           PetLayout.cardFrame(window: panel.frame.size).contains(point) { return true }
         if model.showsUpdateCard, PetLayout.cardFrame(window: panel.frame.size, update: true).contains(point) { return true }
         if model.askOpen || model.welcomeText != nil || model.updatedNotice != nil {
             let band = NSRect(x: 0, y: PetLayout.margin + PetLayout.pebble.height, width: panel.frame.width, height: 64)

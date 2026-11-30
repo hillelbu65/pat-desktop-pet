@@ -16,6 +16,8 @@ The self-signed certificate has no Team ID. The release app keeps Hardened Runti
 
 The barrier is that nobody else can write into the app bundle. Installing into `/Applications` is where macOS App Management protection helps. If `/Applications` is not writable, `install.sh` uses `~/Applications` and prints that macOS App Management protection does not cover that location.
 
+The exception is only on the main PAT executable. Nested Sparkle binaries keep Hardened Runtime and have no `com.apple.security.cs.*` entitlement. The signed smoke test fails if Hardened Runtime is off on PAT or any of those nested binaries, and it fails if any nested binary carries a `cs.*` entitlement.
+
 The signed smoke test does not prove the release install. It proves only this: with quarantine and the library flag (`--options runtime,library`), dyld rejects a different signature.
 
-A later change, not this release, should check the bundle at launch with `kSecCSStrictValidate`, including nested code, against the pinned certificate leaf. If that check fails, updates and automation stay off. That work is tracked in https://github.com/hillelbu65/pat-desktop-pet/issues/3.
+Because library validation is off, launch checks the bundle itself. `SecStaticCodeCheckValidity` runs with `kSecCSStrictValidate`, `kSecCSCheckNestedCode`, and `kSecCSCheckAllArchitectures` against the pinned PAT Development leaf. If that check fails, updates and actions stay off, the seed turns grey and still, and a card explains that the files do not match the signature. That is the compensating control from https://github.com/hillelbu65/pat-desktop-pet/issues/3.

@@ -202,6 +202,9 @@ jobs:
             cat dist/PAT.zip.sha256
             echo '```'
             echo
+            echo 'After install, macOS will ask once more for Accessibility and Screen Recording.'
+            echo 'אחרי ההתקנה, macOS יבקש פעם אחת שוב הרשאה לנגישות ולהקלטת מסך.'
+            echo
             echo 'Pebble stays when Zoom is only open. Dragging follows the cursor. Updates ask before they install.'
           } > "$notes"
           assets=(dist/PAT.dmg dist/PAT.zip dist/PAT.dmg.sha256 dist/PAT.zip.sha256 dist/install.sh dist/appcast.xml)
@@ -209,7 +212,11 @@ jobs:
             gh release upload "$TAG" "${assets[@]}" --clobber
             gh release edit "$TAG" --notes-file "$notes"
           else
+            # A new tag stays a draft pre-release until someone promotes it.
+            # That keeps /releases/latest on the previous stable build.
             gh release create "$TAG" "${assets[@]}" \
+              --draft \
+              --prerelease \
               --title "PAT $TAG" \
               --notes-file "$notes"
           fi
