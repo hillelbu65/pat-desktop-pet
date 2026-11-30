@@ -8,8 +8,8 @@ set -euo pipefail
 if [[ -z "${MACOS_CERT_P12_BASE64:-}" || -z "${MACOS_CERT_PASSWORD:-}" ]]; then
   cat <<'EOF' >&2
 ::error::The release environment needs MACOS_CERT_P12_BASE64 and MACOS_CERT_PASSWORD.
-Create the "release" environment, add yourself as a required reviewer, and store
-those two values as environment secrets. Scripts/make-signing-cert.sh prints them.
+Store those two values as secrets on the release environment, which allows tags
+matching v*. Scripts/make-signing-cert.sh prints them.
 This workflow will not sign the app with a one-off signature.
 EOF
   exit 1
@@ -33,19 +33,32 @@ security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
 security import "$P12_PATH" \
   -k "$KEYCHAIN_PATH" \
   -P "$MACOS_CERT_PASSWORD" \
+  -A \
   -f pkcs12 \
   -T /usr/bin/codesign \
-  -T /usr/bin/security
+  -T /usr/bin/security >/dev/null
 security set-key-partition-list \
   -S apple-tool:,apple:,codesign: \
   -s \
   -k "$KEYCHAIN_PASSWORD" \
-  "$KEYCHAIN_PATH"
-security list-keychains -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | tr -d '"')
-security default-keychain -s "$KEYCHAIN_PATH"
+  "$KEYCHAIN_PATH" >/dev/null
+security list-keychains -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | tr -d '"') >/dev/null
+security default-keychain -s "$KEYCHAIN_PATH" >/dev/null
 
-if ! security find-identity -v -p codesigning | grep -F "PAT Development" >/dev/null; then
+CERT_PATH="${RUNNER_TEMP}/pat-cert.pem"
+if security find-certificate -c "PAT Development" -p "$KEYCHAIN_PATH" > "$CERT_PATH"; then
+  security add-trusted-cert -r trustRoot -p codeSign -k "$KEYCHAIN_PATH" "$CERT_PATH" >/dev/null 2>&1 || true
+fi
+rm -f "$CERT_PATH"
+
+identity_names() {
+  security find-identity -p codesigning "$KEYCHAIN_PATH" 2>/dev/null | sed -n 's/.*"\([^"]*\)".*/\1/p'
+}
+
+if ! identity_names | grep -Fx "PAT Development" >/dev/null; then
   echo "::error::The imported certificate is not a code signing identity named PAT Development." >&2
+  echo "Code signing identity names found:" >&2
+  identity_names >&2 || true
   exit 1
 fi
 

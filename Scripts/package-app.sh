@@ -8,7 +8,11 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 identities() {
-  security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(.*\)"/\1/p'
+  if [[ -n "${PAT_KEYCHAIN_PATH:-}" ]]; then
+    security find-identity -p codesigning "$PAT_KEYCHAIN_PATH" 2>/dev/null | sed -n 's/.*"\([^"]*\)".*/\1/p'
+  else
+    security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\([^"]*\)".*/\1/p'
+  fi
 }
 
 if [[ -n "${PAT_SIGN_IDENTITY:-}" ]]; then
@@ -59,7 +63,11 @@ chmod +x "$APP/Contents/MacOS/PAT"
 cp "$ROOT/Support/Info.plist" "$APP/Contents/Info.plist"
 # A self-signed certificate has no Apple timestamp. Skipping the timestamp
 # keeps the signature valid without a paid developer account.
-codesign --force --timestamp=none --sign "$IDENTITY" --identifier "com.hilleldror.pat" "$APP"
+sign_args=(--force --timestamp=none --sign "$IDENTITY" --identifier "com.hilleldror.pat")
+if [[ -n "${PAT_KEYCHAIN_PATH:-}" ]]; then
+  sign_args+=(--keychain "$PAT_KEYCHAIN_PATH")
+fi
+codesign "${sign_args[@]}" "$APP"
 codesign --verify --strict --verbose=2 "$APP"
 echo "Signed dist/PAT.app with: $IDENTITY"
 if lipo -archs "$APP/Contents/MacOS/PAT" >/dev/null 2>&1; then
