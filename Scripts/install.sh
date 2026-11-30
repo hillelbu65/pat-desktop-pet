@@ -57,6 +57,10 @@ else
   mkdir -p "$dest"
 fi
 
+if [[ "$dest" == "${HOME}/Applications" && ! -w /Applications ]]; then
+  echo "macOS App Management protection does not cover ${dest}."
+fi
+
 rm -rf "${dest}/PAT.app"
 ditto "$work/PAT.app" "${dest}/PAT.app"
 echo "PAT is in ${dest}/PAT.app"

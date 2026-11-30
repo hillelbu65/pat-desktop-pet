@@ -12,7 +12,7 @@ Pull requests build and test without a signature and without those secrets. The 
 
 The self-signed certificate has no Team ID. The release app is signed with `--options runtime` only, and it has no `com.apple.security.cs.*` entitlement. Without a Team ID, library validation does not block a differently signed dylib in the real install. `Scripts/install.sh` downloads the zip with curl, which does not set quarantine, then copies `PAT.app` into `/Applications` when that folder is writable, and otherwise into `~/Applications`.
 
-The barrier is that nobody else can write into the app bundle. Installing into `/Applications` is where macOS App Management protection helps.
+The barrier is that nobody else can write into the app bundle. Installing into `/Applications` is where macOS App Management protection helps. If `/Applications` is not writable, `install.sh` uses `~/Applications` and prints that macOS App Management protection does not cover that location.
 
 The signed smoke test does not prove the release install. It proves only this: with quarantine and the library flag (`--options runtime,library`), dyld rejects a different signature.
 

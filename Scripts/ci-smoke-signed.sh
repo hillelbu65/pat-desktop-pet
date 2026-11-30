@@ -138,6 +138,42 @@ wait "$APP_PID" >/dev/null 2>&1 || true
 APP_PID=""
 echo "Signed PAT stayed up and mapped Sparkle from the app bundle."
 
+# Same release signature as package-app.sh: one certificate and --options runtime.
+# No library flag. Quarantine matches an app taken from a browser-downloaded DMG.
+DMG_APP="$WORK/PAT-from-dmg.app"
+cp -R "$ROOT/dist/PAT.app" "$DMG_APP"
+flag_line="$(codesign -d --verbose=4 "$DMG_APP" 2>&1 | awk '/flags=/ { print; exit }')"
+if ! printf '%s\n' "$flag_line" | grep -F '(runtime)' >/dev/null; then
+  echo "The DMG copy is not signed with Hardened Runtime." >&2
+  printf '%s\n' "$flag_line" >&2
+  exit 1
+fi
+if printf '%s\n' "$flag_line" | grep -F 'library' >/dev/null; then
+  echo "The DMG copy must keep the release flags. Do not add the library flag." >&2
+  printf '%s\n' "$flag_line" >&2
+  exit 1
+fi
+xattr -w com.apple.quarantine "0083;$(printf '%x' "$(date +%s)");Safari;$(uuidgen | tr '[:lower:]' '[:upper:]')" "$DMG_APP"
+dmg_sparkle="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$DMG_APP/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle")"
+dmg_want="n${dmg_sparkle}"
+"$DMG_APP/Contents/MacOS/PAT" >/tmp/pat-dmg-quarantine.log 2>&1 &
+APP_PID=$!
+sleep 5
+if ! kill -0 "$APP_PID" 2>/dev/null; then
+  echo "Quarantined PAT exited before 5 seconds." >&2
+  cat /tmp/pat-dmg-quarantine.log >&2 || true
+  exit 1
+fi
+if ! lsof -p "$APP_PID" -Fn | grep -qxF "$dmg_want"; then
+  echo "lsof did not show $dmg_want" >&2
+  lsof -p "$APP_PID" -Fn | grep -i sparkle >&2 || true
+  exit 1
+fi
+kill "$APP_PID" >/dev/null 2>&1 || true
+wait "$APP_PID" >/dev/null 2>&1 || true
+APP_PID=""
+echo "Quarantined DMG copy stayed up and mapped Sparkle from the app bundle."
+
 if [[ -e "$ROOT/Support/PAT.entitlements" ]]; then
   if [[ -s "$ROOT/Support/PAT.entitlements" ]] || grep -q '<key>' "$ROOT/Support/PAT.entitlements"; then
     echo "PAT.entitlements must not exist with content." >&2
