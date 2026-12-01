@@ -14,9 +14,10 @@ struct PebbleChrome: View {
                 PebbleView(
                     state: model.state,
                     isCapturing: model.isCapturing,
-                    updatePending: model.updatePending,
+                    updatePending: model.updatePending && model.bundleSealed,
                     look: model.dragLook,
-                    ringCue: model.ringCue
+                    ringCue: model.ringCue,
+                    signatureLocked: !model.bundleSealed
                 )
             }
         }
@@ -37,6 +38,7 @@ struct PetChromeView: View {
     var onCloseCard: () -> Void
     var onOpenLimited: () -> Void
     var onShowDetails: () -> Void
+    var onOpenSettings: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
@@ -48,6 +50,16 @@ struct PetChromeView: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             Color.clear
+            if model.showsSignatureCard {
+                SignatureLockCard()
+                    .frame(width: PetLayout.card.width, height: PetLayout.card.height)
+                    .padding(.bottom, PetLayout.margin + PetLayout.pebble.height + PetLayout.gap)
+            }
+            if model.showPermissionNotice && model.bundleSealed {
+                NewSignatureCard(onOpenSettings: onOpenSettings)
+                    .frame(width: PetLayout.card.width, height: PetLayout.card.height)
+                    .padding(.bottom, PetLayout.margin + PetLayout.pebble.height + PetLayout.gap)
+            }
             if model.showsApprovalCard, let approval = model.approval {
                 ApprovalCardView(
                     request: approval,
@@ -354,6 +366,71 @@ struct UpdateCardView: View {
         .shadow(color: .black.opacity(0.16), radius: 16, y: 8)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(hebrew ? "עדכון \(offer.version)" : "Update \(offer.version)"))
+    }
+}
+
+struct SignatureLockCard: View {
+    @Environment(\.colorScheme) private var scheme
+
+    private var hebrew: Bool {
+        Locale.preferredLanguages.first?.hasPrefix("he") == true
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(hebrew
+                ? "הקבצים של PAT לא תואמים לחתימה, ולכן עדכונים ופעולות כבויים. יש להתקין מחדש את PAT מהגרסה הרשמית."
+                : "PAT's files don't match its signature, so updates and actions are off. Reinstall PAT from the official release.")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button(hebrew ? "הצג פרטים" : "Show details") {}
+                .buttonStyle(.bordered)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(.ultraThinMaterial)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color.white.opacity(scheme == .dark ? 0.06 : 0.55))
+        }
+    }
+}
+
+struct NewSignatureCard: View {
+    var onOpenSettings: () -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    private var hebrew: Bool {
+        Locale.preferredLanguages.first?.hasPrefix("he") == true
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(hebrew ? "ל-PAT יש עכשיו חתימה חדשה." : "PAT has a new signature.")
+                .font(.system(size: 15, weight: .semibold))
+            Text(hebrew
+                ? "אחרי ההתקנה, macOS יבקש פעם אחת שוב הרשאה לנגישות ולהקלטת מסך."
+                : "After install, macOS will ask once more for Accessibility and Screen Recording.")
+                .font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(hebrew
+                ? "אם PAT כבר מופיע ברשימה: לבחור בו, ללחוץ על −, ואז להוסיף מחדש ולהפעיל."
+                : "If PAT is already in the list: select it, click −, then add it again and turn it on.")
+                .font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
+            Button(hebrew ? "פתיחת ההגדרות" : "Open Settings", action: onOpenSettings)
+                .buttonStyle(.borderedProminent)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(.ultraThinMaterial)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color.white.opacity(scheme == .dark ? 0.06 : 0.55))
+        }
     }
 }
 

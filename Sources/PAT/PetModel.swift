@@ -42,6 +42,9 @@ final class PetModel: ObservableObject {
     @Published var updateUserInitiated = false
     @Published var automaticUpdateChecks = true
     @Published var updateStatus: String?
+    /// False when a signed bundle does not match the pinned certificate leaf.
+    @Published var bundleSealed = true
+    @Published var showPermissionNotice = false
     @Published var reduceMotion = false
 
     var isConcealed: Bool { gate.pebbleConcealed }
@@ -68,6 +71,8 @@ final class PetModel: ObservableObject {
     var showsLimitedBadge: Bool {
         detectionLimited && approval != nil && state == .needsApproval && !limitedCardOpen && !isDragging
     }
+
+    var showsSignatureCard: Bool { !bundleSealed && !isDragging }
 
     var showsUpdateCard: Bool {
         guard updateOffer != nil else { return false }

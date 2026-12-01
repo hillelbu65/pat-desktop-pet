@@ -117,6 +117,25 @@ LEAF="$(security find-certificate -c "$IDENTITY" -Z "$KEYCHAIN" | awk -F': ' '/S
 export PAT_LEAF_SHA1="$LEAF"
 ./Scripts/verify-signing-requirements.sh "$ROOT/dist/PAT.app"
 
+# macOS 27.2 rejects a hardened-runtime app whose TeamIdentifier is "not set"
+# when it loads Sparkle, even if both are signed by the same certificate.
+# The message is "different Team IDs". This runner is macOS 26 and still
+# maps Sparkle in that case, so a launch that stays up is not the check.
+team_of_app="$(codesign -dv "$ROOT/dist/PAT.app" 2>&1 | awk -F= '/^TeamIdentifier=/ {print $2; exit}')"
+app_ents="$(codesign -d --entitlements - "$ROOT/dist/PAT.app" 2>&1 || true)"
+echo "PAT TeamIdentifier=${team_of_app:-missing}"
+if [[ "$team_of_app" == "not set" || -z "$team_of_app" ]]; then
+  if ! printf '%s\n' "$app_ents" | grep -q 'com.apple.security.cs.disable-library-validation'; then
+    echo "No Team ID and no library-validation exception. macOS 27 will not load Sparkle." >&2
+    exit 1
+  fi
+fi
+if printf '%s\n' "$app_ents" | grep 'com.apple.security.cs.' | grep -v 'disable-library-validation' | grep -q .; then
+  echo "PAT has a runtime exception other than disable-library-validation." >&2
+  printf '%s\n' "$app_ents" >&2
+  exit 1
+fi
+
 sparkle="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$ROOT/dist/PAT.app/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle")"
 want="n${sparkle}"
 
@@ -174,12 +193,13 @@ wait "$APP_PID" >/dev/null 2>&1 || true
 APP_PID=""
 echo "Quarantined DMG copy stayed up and mapped Sparkle from the app bundle."
 
-if [[ -e "$ROOT/Support/PAT.entitlements" ]]; then
-  if [[ -s "$ROOT/Support/PAT.entitlements" ]] || grep -q '<key>' "$ROOT/Support/PAT.entitlements"; then
-    echo "PAT.entitlements must not exist with content." >&2
-    exit 1
-  fi
-fi
+python3 - <<'PY'
+import plistlib
+data = plistlib.load(open("Support/PAT.entitlements", "rb"))
+allowed = "com.apple.security.cs.disable-library-validation"
+if list(data) != [allowed] or data[allowed] is not True:
+    raise SystemExit("PAT.entitlements must contain only disable-library-validation=true")
+PY
 
 reject_runtime_exceptions() {
   local target="$1"
@@ -191,20 +211,50 @@ reject_runtime_exceptions() {
     exit 1
   fi
 }
-reject_runtime_exceptions "$ROOT/dist/PAT.app"
 FW_CHECK="$ROOT/dist/PAT.app/Contents/Frameworks/Sparkle.framework/Versions/B"
+require_runtime() {
+  local target="$1"
+  local line
+  line="$(codesign -d --verbose=4 "$target" 2>&1 | awk '/flags=/ { print; exit }')"
+  if ! printf '%s\n' "$line" | grep -F '(runtime)' >/dev/null; then
+    echo "Hardened Runtime is off on $target" >&2
+    printf '%s\n' "$line" >&2
+    exit 1
+  fi
+}
+require_runtime "$ROOT/dist/PAT.app"
+require_runtime "$ROOT/dist/PAT.app/Contents/Frameworks/Sparkle.framework"
+if [[ -f "$FW_CHECK/Sparkle" ]]; then
+  require_runtime "$FW_CHECK/Sparkle"
+  reject_runtime_exceptions "$FW_CHECK/Sparkle"
+fi
 if [[ -f "$FW_CHECK/Autoupdate" ]]; then
+  require_runtime "$FW_CHECK/Autoupdate"
   reject_runtime_exceptions "$FW_CHECK/Autoupdate"
 fi
 if [[ -d "$FW_CHECK/Updater.app" ]]; then
+  require_runtime "$FW_CHECK/Updater.app"
   reject_runtime_exceptions "$FW_CHECK/Updater.app"
 fi
+if [[ -f "$FW_CHECK/Updater.app/Contents/MacOS/Updater" ]]; then
+  require_runtime "$FW_CHECK/Updater.app/Contents/MacOS/Updater"
+  reject_runtime_exceptions "$FW_CHECK/Updater.app/Contents/MacOS/Updater"
+fi
 if [[ -d "$FW_CHECK/XPCServices/Downloader.xpc" ]]; then
+  require_runtime "$FW_CHECK/XPCServices/Downloader.xpc"
   reject_runtime_exceptions "$FW_CHECK/XPCServices/Downloader.xpc"
 fi
-if ! codesign -d --verbose=4 "$ROOT/dist/PAT.app" 2>&1 | grep -F 'runtime' >/dev/null; then
-  echo "Hardened Runtime is not enabled on PAT.app." >&2
-  exit 1
+if [[ -f "$FW_CHECK/XPCServices/Downloader.xpc/Contents/MacOS/Downloader" ]]; then
+  require_runtime "$FW_CHECK/XPCServices/Downloader.xpc/Contents/MacOS/Downloader"
+  reject_runtime_exceptions "$FW_CHECK/XPCServices/Downloader.xpc/Contents/MacOS/Downloader"
+fi
+if [[ -d "$FW_CHECK/XPCServices/Installer.xpc" ]]; then
+  require_runtime "$FW_CHECK/XPCServices/Installer.xpc"
+  reject_runtime_exceptions "$FW_CHECK/XPCServices/Installer.xpc"
+fi
+if [[ -f "$FW_CHECK/XPCServices/Installer.xpc/Contents/MacOS/Installer" ]]; then
+  require_runtime "$FW_CHECK/XPCServices/Installer.xpc/Contents/MacOS/Installer"
+  reject_runtime_exceptions "$FW_CHECK/XPCServices/Installer.xpc/Contents/MacOS/Installer"
 fi
 
 # Not the release build. The release build uses only --options runtime, and

@@ -65,13 +65,21 @@ enum StatusMenu {
         }
 
         let look = item(text("הסתכל על המסך", "Look at screen"), #selector(PetController.lookAtScreen(_:)), target)
-        look.isEnabled = RingGate.canOpen(cardsCollapsed: model.cardsCollapsed, concealed: model.isConcealed, entry: .menu)
+        look.isEnabled = RingGate.canOpen(
+            cardsCollapsed: model.cardsCollapsed,
+            concealed: model.isConcealed,
+            actionsLocked: !model.bundleSealed,
+            entry: .menu
+        )
         menu.addItem(look)
 
         menu.addItem(.separator())
-        menu.addItem(item(text("בדוק עדכונים", "Check for Updates"), #selector(PetController.checkForUpdates(_:)), target))
+        let updatesItem = item(text("בדוק עדכונים", "Check for Updates"), #selector(PetController.checkForUpdates(_:)), target)
+        updatesItem.isEnabled = model.bundleSealed
+        menu.addItem(updatesItem)
         let checks = item(text("בדוק עדכונים אוטומטית", "Check for updates automatically"), #selector(PetController.toggleAutomaticChecks(_:)), target)
         checks.state = model.automaticUpdateChecks ? .on : .off
+        checks.isEnabled = model.bundleSealed
         menu.addItem(checks)
         if let status = model.updateStatus, !status.isEmpty {
             let line = NSMenuItem(title: status, action: nil, keyEquivalent: "")

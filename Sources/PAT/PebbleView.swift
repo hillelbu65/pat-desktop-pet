@@ -64,6 +64,7 @@ struct PebbleView: View {
     var updatePending: Bool = false
     var look: CGSize = .zero
     var ringCue: Bool = false
+    var signatureLocked: Bool = false
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -102,7 +103,7 @@ struct PebbleView: View {
     }
 
     private var needsClock: Bool {
-        guard !reduceMotion else { return false }
+        guard !signatureLocked, !reduceMotion else { return false }
         switch state {
         case .idle, .sleep, .thinking: return true
         default: return updatePending
@@ -242,6 +243,7 @@ struct PebbleView: View {
     }
 
     private func blinked(at date: Date) -> Bool {
+        if signatureLocked { return false }
         if ringCue { return true }
         guard state == .idle, needsClock else { return false }
         let phase = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 6.4)
@@ -270,6 +272,13 @@ struct PebbleView: View {
     }
 
     private func seed(at date: Date) -> some View {
+        if signatureLocked {
+            return Circle()
+                .fill(Clay.ash(scheme))
+                .frame(width: 14, height: 14)
+                .shadow(color: .clear, radius: 0)
+                .offset(seedOffset(at: date))
+        }
         let approval = state == .needsApproval
         let pulse: Double
         if updatePending && !reduceMotion {

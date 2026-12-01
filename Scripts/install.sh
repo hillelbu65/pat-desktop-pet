@@ -64,4 +64,6 @@ fi
 rm -rf "${dest}/PAT.app"
 ditto "$work/PAT.app" "${dest}/PAT.app"
 echo "PAT is in ${dest}/PAT.app"
+echo "After install, macOS will ask once more for Accessibility and Screen Recording."
+echo "אחרי ההתקנה, macOS יבקש פעם אחת שוב הרשאה לנגישות ולהקלטת מסך."
 open "${dest}/PAT.app"

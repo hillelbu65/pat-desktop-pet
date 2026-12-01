@@ -370,6 +370,13 @@ final class PATCoreTests: XCTestCase {
         XCTAssertTrue(arming.allows(.primary, now: revealed.addingTimeInterval(1)))
     }
 
+    func testPinnedLeafRequirementNamesThePATDevelopmentCertificate() {
+        XCTAssertEqual(
+            BundleIntegrity.requirementText(leaf: BundleIntegrity.pinnedLeafSHA1),
+            "certificate leaf = H\"590E278B9B03E9E8B3859EF40C6E1659D1CFE1EF\""
+        )
+    }
+
     func testBrowserSharingUsesTheWatcherOnly() {
         let meet = ShareWindow(bundleID: "com.google.Chrome", title: "Meet", layer: 0)
         let open = ScreenShareHeuristic.assess(
@@ -396,6 +403,7 @@ final class PATCoreTests: XCTestCase {
         for entry in [RingEntry.ring, RingEntry.hotkey, RingEntry.menu] {
             XCTAssertFalse(RingGate.canOpen(cardsCollapsed: true, concealed: false, entry: entry))
             XCTAssertTrue(RingGate.canOpen(cardsCollapsed: false, concealed: false, entry: entry))
+            XCTAssertFalse(RingGate.canOpen(cardsCollapsed: false, concealed: false, actionsLocked: true, entry: entry))
         }
     }
 
