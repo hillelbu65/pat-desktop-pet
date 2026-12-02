@@ -12,6 +12,13 @@ public enum BundleIntegrity {
         "certificate leaf = H\"\(leaf.uppercased())\""
     }
 
+    /// Unsigned is allowed only for a Debug build. A Release build that has no
+    /// signature, or a signed bundle that misses the pinned leaf, stays locked.
+    public static func allowsActions(isSigned: Bool, signatureMatches: Bool, allowUnsigned: Bool) -> Bool {
+        if !isSigned { return allowUnsigned }
+        return signatureMatches
+    }
+
     #if os(macOS)
     public static func validationFlags() -> SecCSFlags {
         SecCSFlags(rawValue:
@@ -22,11 +29,16 @@ public enum BundleIntegrity {
     }
 
     /// A signed bundle must match `pinnedLeaf` with strict nested validation.
-    /// An unsigned development build is not the installed app, so actions stay available.
     public static func currentBundleAllowsActions() -> Bool {
         let url = Bundle.main.bundleURL
-        guard isSigned(url) else { return true }
-        return matches(bundle: url, pinnedLeaf: pinnedLeafSHA1)
+        #if DEBUG
+        let allowUnsigned = true
+        #else
+        let allowUnsigned = false
+        #endif
+        let signed = isSigned(url)
+        let signatureMatches = signed && matches(bundle: url, pinnedLeaf: pinnedLeafSHA1)
+        return allowsActions(isSigned: signed, signatureMatches: signatureMatches, allowUnsigned: allowUnsigned)
     }
 
     public static func isSigned(_ bundle: URL) -> Bool {

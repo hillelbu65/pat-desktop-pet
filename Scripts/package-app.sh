@@ -149,7 +149,10 @@ sign_nested() {
     extra+=(--entitlements "$entitlements")
   fi
   # An empty extra array is an unbound expansion on macOS bash 3.2.
+  # --identifier keeps the existing name. Without it, a bare binary such as
+  # Autoupdate is renamed to its filename and no longer matches the requirement.
   codesign "${sign_args[@]}" ${extra[@]+"${extra[@]}"} \
+    --identifier "$ident" \
     -r="designated => identifier \"$ident\" and certificate leaf = H\"$LEAF\"" \
     "$target"
   if [[ -n "$entitlements" ]]; then
@@ -183,7 +186,7 @@ codesign "${sign_args[@]}" \
   --entitlements "$ROOT/Support/PAT.entitlements" \
   -r="designated => identifier \"com.hilleldror.pat\" and certificate leaf = H\"$LEAF\"" \
   "$APP"
-codesign --verify --strict --verbose=2 "$APP"
+codesign --verify --strict --deep --verbose=2 "$APP"
 echo "PAT_LEAF_SHA1=$LEAF" >> "${GITHUB_ENV:-/dev/null}" || true
 export PAT_LEAF_SHA1="$LEAF"
 echo "Signed dist/PAT.app with: $IDENTITY"

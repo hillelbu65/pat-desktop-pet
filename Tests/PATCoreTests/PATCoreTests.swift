@@ -377,6 +377,13 @@ final class PATCoreTests: XCTestCase {
         )
     }
 
+    func testUnsignedReleaseBuildDoesNotAllowActions() {
+        XCTAssertFalse(BundleIntegrity.allowsActions(isSigned: false, signatureMatches: false, allowUnsigned: false))
+        XCTAssertTrue(BundleIntegrity.allowsActions(isSigned: false, signatureMatches: false, allowUnsigned: true))
+        XCTAssertFalse(BundleIntegrity.allowsActions(isSigned: true, signatureMatches: false, allowUnsigned: false))
+        XCTAssertTrue(BundleIntegrity.allowsActions(isSigned: true, signatureMatches: true, allowUnsigned: false))
+    }
+
     func testBrowserSharingUsesTheWatcherOnly() {
         let meet = ShareWindow(bundleID: "com.google.Chrome", title: "Meet", layer: 0)
         let open = ScreenShareHeuristic.assess(
