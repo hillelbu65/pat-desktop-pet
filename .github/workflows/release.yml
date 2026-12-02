@@ -115,7 +115,15 @@ jobs:
       - name: Verify the signed app
         run: |
           set -euo pipefail
-          codesign --verify --strict --verbose=2 dist/PAT.app
+          pinned="$(sed -n 's/.*static let pinnedLeafSHA1 = "\([0-9A-Fa-f]*\)".*/\1/p' Sources/PATCore/BundleIntegrity.swift | head -n 1)"
+          leaf="$(printf '%s' "${PAT_LEAF_SHA1:-}" | tr '[:lower:]' '[:upper:]')"
+          pinned="$(printf '%s' "$pinned" | tr '[:lower:]' '[:upper:]')"
+          if [[ -z "$pinned" || -z "$leaf" || "$leaf" != "$pinned" ]]; then
+            echo "::error::Signing certificate leaf ${leaf:-missing} does not match pinnedLeafSHA1 ${pinned:-missing}."
+            exit 1
+          fi
+          echo "Signing leaf matches pinnedLeafSHA1."
+          codesign --verify --strict --deep --verbose=2 dist/PAT.app
           ./Scripts/verify-signing-requirements.sh dist/PAT.app
 
       - name: Create the disk image and zip

@@ -116,6 +116,7 @@ export PAT_SIGN_IDENTITY="$IDENTITY"
 LEAF="$(security find-certificate -c "$IDENTITY" -Z "$KEYCHAIN" | awk -F': ' '/SHA-1 hash/ {print $2; exit}' | tr -d ':' | tr '[:lower:]' '[:upper:]')"
 export PAT_LEAF_SHA1="$LEAF"
 ./Scripts/verify-signing-requirements.sh "$ROOT/dist/PAT.app"
+codesign --verify --strict --deep --verbose=2 "$ROOT/dist/PAT.app"
 
 # macOS 27.2 rejects a hardened-runtime app whose TeamIdentifier is "not set"
 # when it loads Sparkle, even if both are signed by the same certificate.
